@@ -1,7 +1,11 @@
 pub mod bases;
 pub mod bpsw;
+pub mod llr;
 pub mod lucas;
+pub mod lucas_lehmer;
 pub mod miller_rabin;
+pub mod proth;
+pub mod special;
 pub mod trial;
 
 use serde::Serialize;
@@ -10,11 +14,8 @@ use std::time::Instant;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "reason", rename_all = "snake_case")]
 pub enum Verdict {
-    /// Простота доказана (малое число, пробное деление, проверенный набор оснований).
     Prime(String),
-    /// Все тесты пройдены, но строгого доказательства нет.
     ProbablePrime(String),
-    /// Найдено доказательство того, что число не простое.
     NotPrime(String),
 }
 
@@ -80,6 +81,14 @@ impl Pipeline {
 
     pub fn note(&mut self, text: impl Into<String>) {
         self.notes.push(text.into());
+    }
+
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages
+    }
+
+    pub fn push(&mut self, stage: Stage) {
+        self.stages.push(stage);
     }
 
     pub fn run(&mut self, name: impl Into<String>, f: impl FnOnce() -> Step) -> Option<Verdict> {

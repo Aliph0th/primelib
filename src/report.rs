@@ -3,6 +3,7 @@ use anyhow::Result;
 use primelib::primality::Outcome;
 use rug::Integer;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 const PREVIEW_DIGITS: usize = 100;
@@ -14,13 +15,24 @@ pub struct Context<'a> {
     pub title: &'a str,
     pub total: Duration,
     pub opts: &'a CommonArgs,
+    /// Имя движка арифметики.
+    pub engine: &'a str,
+    /// Вид числа (`mersenne`, `proth`, `riesel`) для особых тестов.
+    pub form: Option<&'a str>,
+    /// Параметры теста: p, найденное a, P и u₀ и т. п.
+    pub params: &'a [(String, String)],
 }
 
 #[derive(Serialize)]
 struct JsonReport<'a> {
     test: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    form: Option<&'a str>,
+    engine: &'a str,
     bits: u32,
     number: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    params: BTreeMap<&'a str, &'a str>,
     #[serde(flatten)]
     outcome: &'a Outcome,
     total_ms: f64,
@@ -37,8 +49,11 @@ pub fn print(ctx: &Context, outcome: &Outcome) -> Result<()> {
     if ctx.opts.json {
         let report = JsonReport {
             test: ctx.title,
+            form: ctx.form,
+            engine: ctx.engine,
             bits,
             number: digits.filter(|d| d.len() <= PREVIEW_DIGITS || ctx.opts.show_number),
+            params: ctx.params.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect(),
             outcome,
             total_ms: ctx.total.as_secs_f64() * 1e3,
         };
@@ -56,7 +71,14 @@ pub fn print(ctx: &Context, outcome: &Outcome) -> Result<()> {
         Some(d) => println!("Размер:  {bits} бит, {} десятичных цифр", d.len()),
         None => println!("Размер:  {bits} бит, ≈{} десятичных цифр", approx_digits(bits)),
     }
+    if let Some(form) = ctx.form {
+        println!("Вид:     {form}");
+    }
     println!("Тест:    {}", ctx.title);
+    println!("Движок:  {}", ctx.engine);
+    for (k, v) in ctx.params {
+        println!("         {k} = {v}");
+    }
     for note in &outcome.notes {
         println!("         {note}");
     }
@@ -92,17 +114,17 @@ fn shorten(s: &str, max: usize) -> String {
         .into_iter()
         .rev()
         .collect();
-    format!("{head}…{tail}")
+    format!("{head}...{tail}")
 }
 
 fn fmt_ms(ms: f64) -> String {
     if ms < 1.0 {
-        format!("{:.1} мкс", ms * 1e3)
+        format!("{:.2} мкс", ms * 1e3)
     } else if ms < 1e3 {
         format!("{ms:.2} мс")
     } else if ms < 60e3 {
         format!("{:.2} с", ms / 1e3)
     } else {
-        format!("{:.1} мин", ms / 60e3)
+        format!("{:.2} мин", ms / 60e3)
     }
 }

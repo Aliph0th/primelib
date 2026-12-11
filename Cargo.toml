@@ -3,8 +3,13 @@ name = "primelib"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.87"
-description = "CLI for checking if numbers are prime: Miller-Rabin and Baillie–PSW (GMP)"
+description = "CLI for checking if numbers are prime: Miller-Rabin, Baillie–PSW, Lucas–Lehmer, Proth and LLR (GMP)"
 license = "MIT"
+
+[features]
+default = []
+gwnum = []
+gpu = []
 
 [dependencies]
 rug = { version = "1.30", default-features = false, features = ["integer", "rand"] }
