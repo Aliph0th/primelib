@@ -2,14 +2,14 @@ use super::{EngineError, EngineResult, ModEngine};
 use crate::arith::{ModRing, RingConfig};
 use rug::Integer;
 
-/// Рабочий движок: GMP через [`ModRing`] со всеми режимами редукции
-/// (сдвиги для 2^k − 1, `kb` для k·2^n ± 1, Барретт, деление).
+/// The working engine: GMP through [`ModRing`] with all reduction modes
+/// (shifts for 2^k − 1, `kb` for k·2^n ± 1, Barrett, plain division).
 ///
-/// В цикле работа идёт на месте: `square_mut`, вычитание малой константы,
-/// затем редукция без лишних аллокаций — буферы `ModRing` переиспользуются.
+/// The loop works in place: `square_mut`, subtraction of a small constant,
+/// then reduction without extra allocations — `ModRing` reuses its buffers.
 pub struct GmpEngine {
     ring: ModRing,
-    /// Модуль, к которому относится `ring`.
+    /// The modulus `ring` belongs to.
     n: Integer,
 }
 
@@ -38,8 +38,8 @@ impl GmpEngine {
         self.ring.reduce(a);
     }
 
-    /// `a = a·b (mod n)` — отдельный шаг для возведения в малую степень
-    /// до начала пачек.
+    /// `a = a·b (mod n)` — a single step used to raise to a small power
+    /// before the batched loop starts.
     pub fn mul(&mut self, a: &mut Integer, b: &Integer) {
         *a *= b;
         self.ring.reduce(a);
@@ -64,7 +64,7 @@ impl ModEngine for GmpEngine {
         self.ring.reduce(&mut a);
         if a < 0 || a >= *self.modulus() {
             return Err(EngineError::Internal(
-                "начальное состояние вне диапазона [0, N)".into(),
+                "initial state outside the range [0, N)".into(),
             ));
         }
         Ok(a)

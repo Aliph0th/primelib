@@ -2,16 +2,16 @@ use super::{Step, Verdict};
 use crate::arith::small_primes;
 use rug::Integer;
 
-/// Отсев: n < 2, малые простые, чётность и пробное деление до `limit`.
+/// Screen: n < 2, small primes, parity, and trial division up to `limit`.
 pub fn prechecks(n: &Integer, limit: u32) -> Step {
     if *n < 2 {
-        return Step::Stop(Verdict::NotPrime("числа меньше 2 не простые".into()));
+        return Step::Stop(Verdict::NotPrime("numbers below 2 are not prime".into()));
     }
     if *n == 2 || *n == 3 {
-        return Step::Stop(Verdict::Prime("малое простое число".into()));
+        return Step::Stop(Verdict::Prime("small prime".into()));
     }
     if n.is_even() {
-        return Step::Stop(Verdict::NotPrime("делится на 2".into()));
+        return Step::Stop(Verdict::NotPrime("divisible by 2".into()));
     }
     if limit < 3 {
         return Step::Pass;
@@ -38,13 +38,13 @@ pub fn prechecks(n: &Integer, limit: u32) -> Step {
     let bound = Integer::from(limit as u64 + 1).square();
     if *n < bound {
         return Step::Stop(Verdict::Prime(format!(
-            "нет делителей среди простых ≤ {limit}, а n < ({limit}+1)²"
+            "no divisors among the primes <= {limit}, and n < ({limit}+1)^2"
         )));
     }
     Step::Pass
 }
 
-/// Один остаток n mod (p1·p2·…) вместо отдельного прохода по n для каждого p.
+/// One remainder n mod (p1·p2·…) instead of a separate pass over n per prime.
 fn check_group(n: &Integer, group: &[u32], product: u32) -> Option<Verdict> {
     if group.is_empty() {
         return None;
@@ -53,9 +53,9 @@ fn check_group(n: &Integer, group: &[u32], product: u32) -> Option<Verdict> {
     for &p in group {
         if r.is_multiple_of(p) {
             return Some(if *n == p {
-                Verdict::Prime("малое простое число".into())
+                Verdict::Prime("small prime".into())
             } else {
-                Verdict::NotPrime(format!("делится на {p}"))
+                Verdict::NotPrime(format!("divisible by {p}"))
             });
         }
     }

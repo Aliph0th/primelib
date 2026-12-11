@@ -3,32 +3,32 @@ use rug::ops::SubFrom;
 use rug::{Assign, Integer};
 use serde::Serialize;
 
-/// Числа меньше этого размера сокращаем обычным делением: выигрыш от сдвигов незаметен.
+/// Numbers below this size are reduced by plain division: shifts barely help.
 const SPECIAL_FORM_MIN_BITS: u32 = 256;
-/// С какого показателя включать редукцию для k·2^n ± 1 в режиме `auto`.
+/// Exponent threshold at which k·2^n ± 1 reduction is enabled in `auto` mode.
 const KB_MIN_EXPONENT: u32 = 256;
-/// Сколько проходов редукции kb допустимо до отката на деление.
+/// Number of kb reduction passes allowed before falling back to division.
 const KB_MAX_PASSES: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReductionMode {
-    /// 2^k ± 1 — сдвигами, k·2^n ± 1 — редукцией kb, остальные — делением
+    /// 2^k ± 1 by shifts, k·2^n ± 1 by the kb reduction, everything else by division
     Auto,
-    /// Редукция Барретта: два умножения на заранее найденное ⌊4^k / n⌋
+    /// Barrett reduction: two multiplications by a precomputed floor(4^k / n)
     Barrett,
-    /// Всегда брать остаток делением (mpz_tdiv_r)
+    /// Always take the remainder by division (mpz_tdiv_r)
     Division,
-    /// Для n = k·2^m ± 1: деление hi на k и сдвиги (см. `Reduction::Kb`)
+    /// For n = k·2^m ± 1: divide hi by k and use shifts (see `Reduction::Kb`)
     Kb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PowMethod {
-    /// Собственное возведение в степень скользящим окном поверх ModRing
+    /// Own sliding-window exponentiation on top of ModRing
     Window,
-    /// mpz_powm из GMP (внутри — редукция Монтгомери)
+    /// GMP's mpz_powm (Montgomery reduction inside)
     Gmp,
 }
 
@@ -41,25 +41,25 @@ pub struct RingConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reduction {
     Division,
-    /// μ = ⌊2^(2k) / n⌋, k — число бит n
+    /// mu = floor(2^(2k) / n), k is the bit length of n
     Barrett {
         k: u32,
         mu: Integer,
     },
-    /// n = 2^k − 1
+    /// n = 2^k - 1
     Mersenne(u32),
     /// n = 2^k + 1
     Fermat(u32),
-    /// n = k·2^m ± 1, k нечётное и помещается в u64.
+    /// n = k·2^m ± 1 with odd k that fits in a u64.
     ///
-    /// Для x < n² пишем x = hi·2^m + lo и hi = q·k + r. Тогда
-    /// hi·2^m = q·(k·2^m) + r·2^m ≡ r·2^m ∓ q, то есть результат короче x
-    /// примерно вдвое. Проход повторяется, пока x ≥ 2n; дальше хватает
-    /// одного-двух вычитаний n.
+    /// For x < n² write x = hi·2^m + lo and hi = q·k + r. Then
+    /// hi·2^m = q·(k·2^m) + r·2^m = r·2^m ∓ q (mod n), so the result is about
+    /// half as long as x. The pass repeats while x >= 2n; after that one or
+    /// two subtractions of n are enough.
     Kb {
         k: u64,
         m: u32,
-        /// n = k·2^m − 1
+        /// n = k·2^m - 1
         minus_one: bool,
     },
 }
@@ -67,20 +67,20 @@ pub enum Reduction {
 impl std::fmt::Display for Reduction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Reduction::Division => write!(f, "остаток от деления"),
-            Reduction::Barrett { .. } => write!(f, "редукция Барретта"),
-            Reduction::Mersenne(k) => write!(f, "сдвиги для 2^{k} − 1"),
-            Reduction::Fermat(k) => write!(f, "сдвиги для 2^{k} + 1"),
+            Reduction::Division => write!(f, "plain division"),
+            Reduction::Barrett { .. } => write!(f, "Barrett reduction"),
+            Reduction::Mersenne(k) => write!(f, "shifts for 2^{k} - 1"),
+            Reduction::Fermat(k) => write!(f, "shifts for 2^{k} + 1"),
             Reduction::Kb { k, m, minus_one } => write!(
                 f,
-                "редукция k·2^n ± 1 для {k}·2^{m} {} 1",
+                "k·2^n ± 1 reduction for {k}·2^{m} {} 1",
                 if *minus_one { '−' } else { '+' }
             ),
         }
     }
 }
 
-/// Арифметика по модулю n: умножение, квадрат, сокращение и степень.
+/// Arithmetic modulo n: multiplication, squaring, reduction and exponentiation.
 #[derive(Clone, Debug)]
 pub struct ModRing {
     n: Integer,
@@ -113,7 +113,7 @@ impl ModRing {
         &self.reduction
     }
 
-    /// Приводит x (любого знака) к диапазону [0, n).
+    /// Reduces x (of either sign) into the range [0, n).
     pub fn reduce(&mut self, x: &mut Integer) {
         match self.reduction {
             Reduction::Division => self.reduce_division(x),
@@ -131,7 +131,7 @@ impl ModRing {
         }
     }
 
-    /// q ≈ ⌊x / n⌋ = ((x >> (k−1))·μ) >> (k+1) ошибается не более чем на 2.
+    /// q = floor(x / n) as ((x >> (k−1))·mu) >> (k+1) is off by at most 2.
     fn reduce_barrett(&mut self, x: &mut Integer, k: u32) {
         let negative = *x < 0;
         if negative {
@@ -178,8 +178,8 @@ impl ModRing {
         }
     }
 
-    /// Сокращает x редукцией kb. Если за `KB_MAX_PASSES` проходов сошлось
-    /// не к [0, n), откатываемся на обычное деление.
+    /// Reduces x with the kb method. If `KB_MAX_PASSES` passes do not
+    /// converge into [0, n), fall back to plain division.
     fn reduce_kb(&mut self, x: &mut Integer, k: u64, m: u32, minus_one: bool) {
         let negative = *x < 0;
         if negative {
@@ -192,11 +192,11 @@ impl ModRing {
         }
     }
 
-    /// Основной цикл kb-редукции для неотрицательного x.
-    /// Возвращает false, если не сошлось (тогда вызывающий откатывается
-    /// на обычное деление).
+    /// Main kb reduction loop for non-negative x.
+    /// Returns false if it did not converge (the caller then falls back to
+    /// plain division).
     fn shrink_kb(&mut self, x: &mut Integer, k: u64, m: u32, minus_one: bool) -> bool {
-        // Формула выведена для x < n²; на больших значениях дешевле деление.
+        // The formula is derived for x < n²; division is cheaper above that.
         if x.significant_bits() > 2 * self.n.significant_bits() {
             return false;
         }
@@ -208,20 +208,20 @@ impl ModRing {
                 }
                 return true;
             }
-            // x = hi·2^m + lo; делим hi на k: hi = q·k + r.
+            // x = hi·2^m + lo; divide hi by k: hi = q·k + r.
             self.tmp.assign(&*x >> m);
             x.keep_bits_mut(m);
             let r = kb_mod_u64(&mut self.tmp, k);
             let q = std::mem::take(&mut self.tmp);
-            // x ≡ lo + r·2^m ∓ q (mod n): sign −1 для Прота, +1 для Ризеля.
+            // x = lo + r·2^m ∓ q (mod n): minus for Proth, plus for Riesel.
             self.tmp.assign(&*x + (Integer::from(r) << m));
             if minus_one {
                 self.tmp += &q;
             } else {
                 self.tmp -= &q;
             }
-            // q ≤ n, поэтому одного прибавления n хватает, чтобы вернуться
-            // в неотрицательные значения.
+            // q <= n, so a single addition of n brings the value back to
+            // non-negative territory.
             if self.tmp < 0 {
                 self.tmp += &self.n;
             }
@@ -231,7 +231,7 @@ impl ModRing {
         false
     }
 
-    /// 2^k ≡ 1: x = hi·2^k + lo ≡ hi + lo.
+    /// 2^k = 1: x = hi·2^k + lo = hi + lo (mod n).
     fn reduce_mersenne(&mut self, x: &mut Integer, k: u32) {
         let negative = *x < 0;
         if negative {
@@ -250,7 +250,7 @@ impl ModRing {
         }
     }
 
-    /// 2^k ≡ −1: x = hi·2^k + lo ≡ lo − hi. Знак храним отдельно.
+    /// 2^k = −1: x = hi·2^k + lo = lo − hi (mod n). The sign is tracked separately.
     fn reduce_fermat(&mut self, x: &mut Integer, k: u32) {
         let mut negative = *x < 0;
         if negative {
@@ -270,7 +270,7 @@ impl ModRing {
         }
     }
 
-    /// Возведение в степень слева направо скользящим окном.
+    /// Left-to-right sliding-window exponentiation.
     fn pow_window(&mut self, base: &Integer, exp: &Integer) -> Integer {
         let bits = exp.significant_bits();
         if bits == 0 {
@@ -323,7 +323,7 @@ impl ModRing {
     }
 }
 
-/// Делит `hi` на одно слово k с остатком; частное остаётся в `hi`.
+/// Divides `hi` by the single word k; the quotient stays in `hi`.
 fn kb_mod_u64(hi: &mut Integer, k: u64) -> u64 {
     let kk = Integer::from(k);
     let (q, r) = hi.clone().div_rem(kk);
@@ -353,14 +353,14 @@ fn detect_special_form(n: &Integer) -> Option<Reduction> {
     if Integer::from(n - 1u32).is_power_of_two() {
         return Some(Reduction::Fermat(bits - 1));
     }
-    // Для k·2^m ± 1 смотрим именно на показатель m, а не на длину N.
+    // For k·2^m ± 1 the exponent m matters, not the bit length of N.
     match detect_kb(n) {
         Some(kb @ Reduction::Kb { m, .. }) if m >= KB_MIN_EXPONENT => Some(kb),
         _ => None,
     }
 }
 
-/// n = k·2^m ± 1 при нечётном k, помещающемся в u64 и m ≥ 64.
+/// n = k·2^m ± 1 with odd k that fits in a u64 and m >= 64.
 fn detect_kb(n: &Integer) -> Option<Reduction> {
     if *n < 3 || n.is_even() {
         return None;

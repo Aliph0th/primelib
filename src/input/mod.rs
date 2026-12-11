@@ -7,16 +7,16 @@ use rug::Integer;
 use std::io::Read;
 use std::path::Path;
 
-/// Читает число из строки-выражения или файла (`-` — стандартный ввод).
+/// Reads a number from an expression string or from a file (`-` = stdin).
 pub fn read_number(number: Option<&str>, file: Option<&Path>) -> Result<(Integer, String)> {
     let source = match (number, file) {
         (Some(s), None) => s.to_string(),
         (None, Some(path)) => normalize_file(&read_file(path)?),
-        _ => bail!("укажите ровно один источник: --number или --file"),
+        _ => bail!("give exactly one source: --number or --file"),
     };
-    let value = parse_expression(&source).map_err(|e| anyhow::anyhow!("некорректное выражение, {e}"))?;
+    let value = parse_expression(&source).map_err(|e| anyhow::anyhow!("invalid expression, {e}"))?;
     if value < 0 {
-        bail!("число должно быть неотрицательным");
+        bail!("the number must be non-negative");
     }
     Ok((value, source))
 }
@@ -24,13 +24,14 @@ pub fn read_number(number: Option<&str>, file: Option<&Path>) -> Result<(Integer
 fn read_file(path: &Path) -> Result<String> {
     if path.as_os_str() == "-" {
         let mut s = String::new();
-        std::io::stdin().read_to_string(&mut s).context("чтение stdin")?;
+        std::io::stdin().read_to_string(&mut s).context("reading stdin")?;
         return Ok(s);
     }
-    std::fs::read_to_string(path).with_context(|| format!("не удалось прочитать {}", path.display()))
+    std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
 }
 
-/// Убирает строки-комментарии `#`; если остались только цифры и пробелы — склеивает их.
+/// Drops `#` comment lines; if only digits and whitespace remain, joins them
+/// into one number.
 fn normalize_file(text: &str) -> String {
     let body: Vec<&str> = text
         .lines()

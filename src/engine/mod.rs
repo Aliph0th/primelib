@@ -1,19 +1,18 @@
-//! Сменный движок арифметики по модулю.
+//! Swappable modular arithmetic engine.
 //!
-//! Тесты Люка–Лемера, Прота и LLR состоят из длинной последовательности
-//! одинаковых шагов «возвести в квадрат, вычесть малую константу, взять
-//! остаток по N». Именно этот шаг ускоряют другие движки (gwnum через FFI,
-//! GPU), поэтому тесты не держат [`rug::Integer`] внутри цикла: они работают
-//! через трейт [`ModEngine`], а конкретный движок выбирается флагом
-//! `--engine`.
+//! The Lucas-Lehmer, Proth and LLR tests are long sequences of identical
+//! steps "square, subtract a small constant, reduce modulo N". That step is
+//! what specialized engines speed up (gwnum over FFI, GPU), so the tests
+//! never keep [`rug::Integer`] inside the loop: they go through the
+//! [`ModEngine`] trait, and `--engine` picks the implementation.
 //!
-//! Сейчас работает один движок — [`GmpEngine`] поверх [`crate::arith::ModRing`]
-//! со всеми его режимами редукции. Модули `gwnum` и `gpu` — заглушки под
-//! cargo-фичами, выключенными по умолчанию.
+//! Only one engine works today: [`GmpEngine`] on top of
+//! [`crate::arith::ModRing`] with all of its reduction modes. The `gwnum`
+//! and `gpu` modules are stubs behind cargo features that are off by default.
 //!
-//! [`ModEngine::square_sub_many`] обязателен именно как пакетный: GPU-движку
-//! нужно выполнять много итераций, не возвращая данные на процессор после
-//! каждой — пересылка между картой и процессором главное узкое место.
+//! [`ModEngine::square_sub_many`] exists as a batched call because a GPU
+//! engine must run many iterations without returning data to the host after
+//! each one; host/device traffic is the bottleneck.
 
 mod gmp;
 #[cfg(feature = "gpu")]
@@ -24,38 +23,39 @@ pub mod gwnum;
 pub use gmp::GmpEngine;
 
 use crate::arith::{PowMethod, ReductionMode, RingConfig};
+use crate::progress::Progress;
 use rug::Integer;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Типизированная ошибка движка. Тесты не проглатывают такие ошибки,
-/// а возвращают их наверх и не выдают вердикт.
+/// Typed engine error. Tests do not swallow such errors: they propagate them
+/// and produce no verdict.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineError {
-    /// Не удалось выделить память под состояние.
+    /// Could not allocate memory for the state.
     OutOfMemory(String),
-    /// Движок или устройство недоступны.
+    /// The engine or the device is unavailable.
     Unavailable(String),
-    /// Ошибка округления превышена — нужен FFT больше (дробный FFT).
+    /// The round-off bound was exceeded: a larger FFT is needed.
     Roundoff(String),
-    /// Движок не реализован, не собран или не поддерживает операцию.
+    /// The engine is not implemented, not built, or does not support the operation.
     NotSupported(String),
-    /// Некорректные параметры теста (например, показатель вне диапазона).
+    /// Invalid test parameters (for example, an exponent out of range).
     Invalid(String),
-    /// Движок не сошёлся: редукция не сошлась, неверные параметры.
+    /// The engine failed to converge or reached an inconsistent state.
     Internal(String),
 }
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EngineError::OutOfMemory(m) => write!(f, "не хватает памяти: {m}"),
-            EngineError::Unavailable(m) => write!(f, "движок недоступен: {m}"),
-            EngineError::Roundoff(m) => write!(f, "ошибка округления превышена: {m}; нужен FFT больше"),
-            EngineError::NotSupported(m) => write!(f, "движок не поддерживает операцию: {m}"),
-            EngineError::Invalid(m) => write!(f, "некорректные параметры: {m}"),
-            EngineError::Internal(m) => write!(f, "внутренняя ошибка движка: {m}"),
+            EngineError::OutOfMemory(m) => write!(f, "out of memory: {m}"),
+            EngineError::Unavailable(m) => write!(f, "engine unavailable: {m}"),
+            EngineError::Roundoff(m) => write!(f, "round-off error exceeded: {m}; a larger FFT is needed"),
+            EngineError::NotSupported(m) => write!(f, "engine does not support the operation: {m}"),
+            EngineError::Invalid(m) => write!(f, "invalid parameters: {m}"),
+            EngineError::Internal(m) => write!(f, "internal engine error: {m}"),
         }
     }
 }
@@ -64,33 +64,33 @@ impl std::error::Error for EngineError {}
 
 pub type EngineResult<T> = Result<T, EngineError>;
 
-/// Арифметика по модулю N для длинных последовательностей шагов.
+/// Modular arithmetic modulo N for long sequences of steps.
 pub trait ModEngine {
-    /// Состояние по модулю N в `[0, N)`. У GPU может быть удалённый буфер.
+    /// State modulo N in `[0, N)`. For a GPU this may be a device buffer.
     type State;
 
     fn name(&self) -> &'static str;
 
-    /// Начальное состояние `x mod N`.
+    /// Initial state `x mod N`.
     fn init(&mut self, x: &Integer) -> EngineResult<Self::State>;
 
-    /// Модуль N.
+    /// The modulus N.
     fn modulus(&self) -> &Integer;
 
-    /// `a = a·a − c (mod N)`, `c` — малая неотрицательная константа.
+    /// `a = a·a − c (mod N)`, `c` is a small non-negative constant.
     fn square_sub(&mut self, a: &mut Self::State, c: u32);
 
     /// `a = a·b − c (mod N)`.
     fn mul_sub(&mut self, a: &mut Self::State, b: &Self::State, c: u32);
 
-    /// `count` подряд идущих шагов [`ModEngine::square_sub`].
+    /// `count` consecutive [`ModEngine::square_sub`] steps.
     fn square_sub_many(&mut self, a: &mut Self::State, c: u32, count: u64) {
         for _ in 0..count {
             self.square_sub(a, c);
         }
     }
 
-    /// Выгрузка состояния (для сравнений и контрольных точек).
+    /// Extracts the state (for comparisons and checkpoints).
     fn to_integer(&mut self, a: &Self::State) -> Integer;
 
     fn is_zero(&mut self, a: &Self::State) -> bool;
@@ -99,11 +99,11 @@ pub trait ModEngine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum EngineKind {
-    /// GMP через ModRing (единственный реализованный движок).
+    /// GMP through ModRing (the only implemented engine).
     Gmp,
-    /// gwnum: FFT на числах с плавающей точкой (заглушка, фича `gwnum`).
+    /// gwnum: floating-point FFT (stub, feature `gwnum`).
     Gwnum,
-    /// GPU: состояние живёт на карте всю пачку итераций (заглушка, фича `gpu`).
+    /// GPU: the state stays on the device for a whole batch (stub, feature `gpu`).
     Gpu,
 }
 
@@ -116,30 +116,32 @@ impl EngineKind {
         }
     }
 
-    /// Проверка `--engine`: выбранный движок должен быть собран и доступен.
-    /// Молча подставлять другой движок нельзя.
+    /// Checks `--engine`: the selected engine must be built and available.
+    /// A different engine is never substituted silently.
     pub fn ensure_available(self) -> EngineResult<()> {
         match self {
             EngineKind::Gmp => Ok(()),
             EngineKind::Gwnum => Err(if cfg!(feature = "gwnum") {
                 EngineError::Unavailable(
-                    "движок gwnum собран, но FFI-привязки к C-библиотеке ещё не реализованы \
-                     (src/engine/gwnum.rs)"
+                    "the gwnum engine is built, but the FFI bindings to the C library are not \
+                     implemented yet (src/engine/gwnum.rs)"
                         .into(),
                 )
             } else {
                 EngineError::Unavailable(
-                    "движок gwnum не собран: пересоберите проект с --features gwnum \
-                     (GNU-тулчейн и C-библиотека gwnum)"
+                    "the gwnum engine is not built: rebuild with --features gwnum \
+                     (GNU toolchain and the gwnum C library)"
                         .into(),
                 )
             }),
             EngineKind::Gpu => Err(if cfg!(feature = "gpu") {
                 EngineError::Unavailable(
-                    "движок gpu собран, но ядро для карты ещё не реализовано (src/engine/gpu.rs)".into(),
+                    "the gpu engine is built, but the device kernel is not implemented yet \
+                     (src/engine/gpu.rs)"
+                        .into(),
                 )
             } else {
-                EngineError::Unavailable("движок gpu не собран: пересоберите проект с --features gpu".into())
+                EngineError::Unavailable("the gpu engine is not built: rebuild with --features gpu".into())
             }),
         }
     }
@@ -151,24 +153,24 @@ impl fmt::Display for EngineKind {
     }
 }
 
-/// Размер пачки итераций по умолчанию.
+/// Default number of iterations per batch.
 pub const DEFAULT_BATCH: u64 = 1000;
-/// Чаще этого прогресс не печатается.
-pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
-/// Короче этого прогоны прогресс не показывают.
+/// Progress is refreshed at most this often.
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// Runs shorter than this do not show a progress bar.
 pub const PROGRESS_MIN_STEPS: u64 = 10_000;
 
-/// Флаги командной строки, переведённые в модель движения.
+/// Command-line flags translated into the run model.
 #[derive(Clone, Debug)]
 pub struct RunConfig {
     pub engine: EngineKind,
-    /// Пробное деление на простые до этой границы (0 — отключить).
+    /// Trial division up to this bound (0 disables it).
     pub trial_limit: u32,
     pub reduction: ReductionMode,
     pub pow: PowMethod,
-    /// Размер пачки итераций.
+    /// Iterations per batch.
     pub batch: u64,
-    /// Печатать прогресс в stderr.
+    /// Show progress.
     pub progress: bool,
     pub checkpoint: Option<CheckpointConfig>,
 }
@@ -196,7 +198,7 @@ impl RunConfig {
     }
 }
 
-/// Контрольная точка: файл и период записи.
+/// Checkpoint file and its write period.
 #[derive(Clone, Debug)]
 pub struct CheckpointConfig {
     pub path: PathBuf,
@@ -212,7 +214,7 @@ impl CheckpointConfig {
     }
 }
 
-/// Содержимое файла контрольной точки (не JSON, а простой текст):
+/// Checkpoint file contents (plain text, not JSON):
 ///
 /// ```text
 /// primelib-checkpoint 1
@@ -236,7 +238,7 @@ pub struct Checkpoint {
 const CHECKPOINT_HEADER: &str = "primelib-checkpoint 1";
 
 impl Checkpoint {
-    /// Контрольная сумма — FNV-1a по всем полям, кроме самой суммы.
+    /// Checksum: FNV-1a over every field except the checksum itself.
     pub fn checksum_of(
         form: &str,
         params: &[(String, String)],
@@ -296,11 +298,11 @@ impl Checkpoint {
         )
     }
 
-    /// Разбор с проверкой контрольной суммы.
+    /// Parses the file and verifies the checksum.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut lines = text.lines();
         if lines.next() != Some(CHECKPOINT_HEADER) {
-            return Err("неизвестный формат файла".into());
+            return Err("unknown file format".into());
         }
         let mut form = None;
         let mut params = Vec::new();
@@ -310,14 +312,14 @@ impl Checkpoint {
         let mut checksum = None;
         for line in lines.map(str::trim).filter(|l| !l.is_empty()) {
             let Some((key, value)) = line.split_once(' ') else {
-                return Err(format!("строка без значения: «{line}»"));
+                return Err(format!("line without a value: \"{line}\""));
             };
             match key {
                 "form" => form = Some(value.to_string()),
                 "params" => {
                     for item in value.split_whitespace() {
                         let Some((k, v)) = item.split_once('=') else {
-                            return Err(format!("параметр без «=»: «{item}»"));
+                            return Err(format!("parameter without '=': \"{item}\""));
                         };
                         params.push((k.to_string(), v.to_string()));
                     }
@@ -326,16 +328,16 @@ impl Checkpoint {
                 "total" => total = Some(value.parse::<u64>().map_err(|e| e.to_string())?),
                 "state" => state = Some(Integer::from_str_radix(value, 10).map_err(|e| e.to_string())?),
                 "checksum" => checksum = Some(value.to_string()),
-                other => return Err(format!("неизвестное поле «{other}»")),
+                other => return Err(format!("unknown field \"{other}\"")),
             }
         }
         let (form, iteration, total, state, checksum) = match (form, iteration, total, state, checksum) {
             (Some(f), Some(i), Some(t), Some(s), Some(c)) => (f, i, t, s, c),
-            _ => return Err("в файле не хватает полей".into()),
+            _ => return Err("the file is missing required fields".into()),
         };
         let expect = Self::checksum_of(&form, &params, iteration, total, &state);
         if expect != checksum {
-            return Err(format!("контрольная сумма не совпала: {checksum} ≠ {expect}"));
+            return Err(format!("checksum mismatch: {checksum} != {expect}"));
         }
         Ok(Self {
             form,
@@ -347,37 +349,37 @@ impl Checkpoint {
         })
     }
 
-    /// Атомарная запись: сначала временный файл, затем переименование.
+    /// Atomic write: a temporary file first, then a rename.
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, self.render())?;
         std::fs::rename(&tmp, path)
     }
 
-    /// Читает файл, если он есть.
+    /// Reads the file if it exists.
     pub fn load(path: &Path) -> Option<Result<Self, String>> {
         let text = std::fs::read_to_string(path).ok()?;
         Some(Self::parse(&text))
     }
 }
 
-/// Результат поиска контрольной точки для продолжения.
+/// Result of looking for a checkpoint to resume from.
 #[derive(Debug, Default)]
 pub struct Resume {
     pub point: Option<Checkpoint>,
-    /// Почему точка не подошла (печатается как предупреждение).
+    /// Why the checkpoint was rejected (printed as a warning).
     pub warning: Option<String>,
 }
 
 impl Resume {
-    /// Номер уже пройденной итерации (0 — начинаем с начала).
+    /// Iterations already done (0 means starting from scratch).
     pub fn done(&self) -> u64 {
         self.point.as_ref().map(|p| p.iteration).unwrap_or(0)
     }
 }
 
-/// Ищет контрольную точку, пригодную для продолжения этого теста.
-/// Отсутствие файла — обычный первый запуск, а не ошибка.
+/// Finds a checkpoint suitable for resuming this test.
+/// A missing file is an ordinary first run, not an error.
 pub fn resume_from(run: &RunConfig, form: &str, params: &[(String, String)], total: u64) -> Resume {
     let Some(cp) = &run.checkpoint else {
         return Resume::default();
@@ -391,7 +393,7 @@ pub fn resume_from(run: &RunConfig, form: &str, params: &[(String, String)], tot
             return Resume {
                 point: None,
                 warning: Some(format!(
-                    "не удалось прочитать {}: {e}; тест начнётся заново",
+                    "cannot read {}: {e}; the test will start over",
                     cp.path.display()
                 )),
             }
@@ -403,16 +405,16 @@ pub fn resume_from(run: &RunConfig, form: &str, params: &[(String, String)], tot
             return Resume {
                 point: None,
                 warning: Some(format!(
-                    "{} непригоден: {e}; тест начнётся заново",
+                    "{} is unusable: {e}; the test will start over",
                     cp.path.display()
                 )),
             }
         }
     };
     let mismatch = if point.form != form || sorted(&point.params) != sorted(params) {
-        Some("относится к другим параметрам")
+        Some("belongs to different parameters")
     } else if point.total != total || point.iteration >= total {
-        Some("сделана для другой длины цикла")
+        Some("was made for a different cycle length")
     } else {
         None
     };
@@ -420,7 +422,7 @@ pub fn resume_from(run: &RunConfig, form: &str, params: &[(String, String)], tot
         Some(why) => Resume {
             point: None,
             warning: Some(format!(
-                "контрольная точка {} {why}; тест начнётся заново",
+                "checkpoint {} {why}; the test will start over",
                 cp.path.display()
             )),
         },
@@ -437,19 +439,17 @@ fn sorted(params: &[(String, String)]) -> Vec<(String, String)> {
     v
 }
 
-/// Ход главного цикла: печатает прогресс и пишет контрольные точки
-/// между пачками шагов.
+/// Drives the main loop: updates the progress bar and writes checkpoints
+/// between batches.
 pub struct Driver<'a> {
     engine: &'a mut dyn ModEngine<State = Integer>,
     run: &'a RunConfig,
-    label: String,
     form: String,
     params: Vec<(String, String)>,
     total: u64,
     done: u64,
-    started: Instant,
-    last_report: Instant,
     last_write: Instant,
+    progress: Option<Progress>,
 }
 
 impl<'a> Driver<'a> {
@@ -463,17 +463,25 @@ impl<'a> Driver<'a> {
         done: u64,
     ) -> Self {
         let now = Instant::now();
+        // A bar is only worth showing for long runs.
+        let mut progress = if total >= PROGRESS_MIN_STEPS {
+            Progress::if_enabled(run.progress)
+        } else {
+            None
+        };
+        if let Some(p) = progress.as_mut() {
+            p.iterations(label, total);
+            p.set_position(done);
+        }
         Self {
             engine,
             run,
-            label: label.into(),
             form: form.to_string(),
             params,
             total,
             done,
-            started: now,
-            last_report: now,
             last_write: now,
+            progress,
         }
     }
 
@@ -485,12 +493,12 @@ impl<'a> Driver<'a> {
         self.total
     }
 
-    /// Сколько шагов ещё осталось.
+    /// How many steps are left.
     pub fn left(&self) -> u64 {
         self.total.saturating_sub(self.done)
     }
 
-    /// Выполняет не больше `count` шагов `a = a² − c` пачками.
+    /// Runs at most `count` steps of `a = a² − c`, in batches.
     pub fn advance(&mut self, a: &mut Integer, c: u32, count: u64) -> EngineResult<()> {
         let mut left = count.min(self.left());
         while left > 0 {
@@ -503,21 +511,26 @@ impl<'a> Driver<'a> {
         Ok(())
     }
 
-    /// Выгрузка состояния движка.
+    /// Completes progress once the whole loop is done.
+    pub fn finish(&mut self) {
+        if let Some(p) = self.progress.as_mut() {
+            let message = match (self.form.as_str(), self.total) {
+                ("lucas-lehmer", n) => format!("{n} iterations of s = s^2 - 2"),
+                ("llr", n) => format!("{n} steps of u = u^2 - 2"),
+                _ => format!("{} steps done", self.total),
+            };
+            p.finish_with(message);
+        }
+    }
+
+    /// Extracts the engine state.
     pub fn to_integer(&mut self, a: &Integer) -> Integer {
         self.engine.to_integer(a)
     }
 
     fn after_batch(&mut self, a: &Integer) -> EngineResult<()> {
-        // Прогресс нужен только долгим прогонам: на коротких он мешает.
-        let worth_reporting = self.total > PROGRESS_MIN_STEPS;
-        if self.run.progress
-            && worth_reporting
-            && self.last_report.elapsed() >= PROGRESS_INTERVAL
-            && self.done < self.total
-        {
-            self.last_report = Instant::now();
-            eprintln!("{}", self.line());
+        if let Some(p) = self.progress.as_mut() {
+            p.set_position(self.done);
         }
         if let Some(cp) = &self.run.checkpoint {
             if self.last_write.elapsed() >= cp.every {
@@ -527,30 +540,7 @@ impl<'a> Driver<'a> {
         Ok(())
     }
 
-    fn line(&self) -> String {
-        let frac = if self.total == 0 {
-            1.0
-        } else {
-            self.done as f64 / self.total as f64
-        };
-        let elapsed = self.started.elapsed().as_secs_f64();
-        let eta = if self.done == 0 || frac >= 1.0 {
-            0.0
-        } else {
-            elapsed * (1.0 - frac) / frac
-        };
-        format!(
-            "{}: итерация {} / {} ({:.1}%), прошло {}, ETA {}",
-            self.label,
-            self.done,
-            self.total,
-            frac * 100.0,
-            format_secs(elapsed),
-            format_secs(eta)
-        )
-    }
-
-    /// Пишет контрольную точку сейчас.
+    /// Writes a checkpoint right now.
     pub fn write_checkpoint(&mut self, a: &Integer) -> EngineResult<()> {
         let Some(cp) = &self.run.checkpoint else {
             return Ok(());
@@ -564,14 +554,25 @@ impl<'a> Driver<'a> {
         );
         point
             .write(&cp.path)
-            .map_err(|e| EngineError::Internal(format!("не удалось записать {}: {e}", cp.path.display())))?;
+            .map_err(|e| EngineError::Internal(format!("cannot write {}: {e}", cp.path.display())))?;
         self.last_write = Instant::now();
         Ok(())
     }
 }
 
-/// Полный цикл теста с постоянным вычитанием: старт → `steps` шагов
-/// `S = S² − c`. Возвращает последнее значение и признак продолжения.
+impl Drop for Driver<'_> {
+    fn drop(&mut self) {
+        // Cover early returns: never leave a half-drawn bar behind.
+        if let Some(p) = self.progress.as_mut() {
+            if p.position() < p.length() {
+                p.clear();
+            }
+        }
+    }
+}
+
+/// Full test cycle with a constant subtraction: start, then `steps` steps of
+/// `S = S² − c`. Returns the final value and whether it resumed.
 pub fn constant_loop(
     engine: &mut GmpEngine,
     run: &RunConfig,
@@ -590,15 +591,7 @@ pub fn constant_loop(
     }
     let mut driver = Driver::new(engine, run, label, form, params, steps, resume.done());
     driver.advance(&mut s, c, steps - resume.done())?;
-    Ok((engine.to_integer(&s), resumed))
-}
-
-fn format_secs(s: f64) -> String {
-    if s < 90.0 {
-        format!("{s:.0} с")
-    } else if s < 5400.0 {
-        format!("{:.1} мин", s / 60.0)
-    } else {
-        format!("{:.2} ч", s / 3600.0)
-    }
+    let value = driver.to_integer(&s);
+    driver.finish();
+    Ok((value, resumed))
 }

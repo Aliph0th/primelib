@@ -1,4 +1,3 @@
-use crate::arith::{gcd_small, jacobi, ModRing};
 use clap::ValueEnum;
 use rug::{Assign, Integer};
 use serde::Serialize;
@@ -6,20 +5,20 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LucasKind {
-    /// U_{n+1} ≡ 0 (mod n)
+    /// U_{n+1} = 0 (mod n)
     Standard,
-    /// Сильный тест: U_d ≡ 0 или V_{d·2^r} ≡ 0
+    /// Strong test: U_d = 0 or V_{d·2^r} = 0
     Strong,
-    /// Экстра-сильный тест с Q = 1 (параметры Бэйли)
+    /// Extra-strong test with Q = 1 (Baillie parameters)
     ExtraStrong,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ParamMethod {
-    /// Метод A Селфриджа: D = 5, −7, 9, −11, …; P = 1, Q = (1 − D)/4
+    /// Selfridge's method A: D = 5, −7, 9, −11, …; P = 1, Q = (1 − D)/4
     Selfridge,
-    /// Метод A*: как Selfridge, но при Q = −1 берётся P = Q = 5
+    /// Method A*: as Selfridge, but with Q = −1 it takes P = Q = 5
     SelfridgeStar,
 }
 
@@ -32,9 +31,9 @@ pub struct LucasParams {
 
 pub enum ParamSearch {
     Found(LucasParams),
-    /// НОД(n, значение) > 1 — найден делитель.
+    /// gcd(n, value) > 1 — a factor was found.
     Factor(u64),
-    /// n — полный квадрат, подходящего D не существует.
+    /// n is a perfect square; no suitable D exists.
     Square,
 }
 
@@ -44,7 +43,7 @@ pub fn selfridge(n: &Integer, star: bool) -> ParamSearch {
         if attempt == 32 && n.is_perfect_square() {
             return ParamSearch::Square;
         }
-        match jacobi(d, n) {
+        match crate::arith::jacobi(d, n) {
             -1 => break,
             0 if *n != d.unsigned_abs() => return ParamSearch::Factor(d.unsigned_abs()),
             _ => d = if d > 0 { -(d + 2) } else { -d + 2 },
@@ -54,17 +53,17 @@ pub fn selfridge(n: &Integer, star: bool) -> ParamSearch {
     finish(n, LucasParams { p, q, d })
 }
 
-/// Метод Бэйли для экстра-сильного теста: P = 3, 4, 5, …; Q = 1; D = P² − 4.
+/// Baillie's method for the extra-strong test: P = 3, 4, 5, …; Q = 1; D = P² − 4.
 pub fn baillie(n: &Integer) -> ParamSearch {
     for p in 3i64.. {
         if p == 40 && n.is_perfect_square() {
             return ParamSearch::Square;
         }
         let d = p * p - 4;
-        match jacobi(d, n) {
+        match crate::arith::jacobi(d, n) {
             -1 => return finish(n, LucasParams { p, q: 1, d }),
             0 => {
-                let g = gcd_small(n, d as u64);
+                let g = crate::arith::gcd_small(n, d as u64);
                 if *n != g {
                     return ParamSearch::Factor(g);
                 }
@@ -76,15 +75,17 @@ pub fn baillie(n: &Integer) -> ParamSearch {
 }
 
 fn finish(n: &Integer, params: LucasParams) -> ParamSearch {
-    let g = gcd_small(n, params.q.unsigned_abs());
+    let g = crate::arith::gcd_small(n, params.q.unsigned_abs());
     if g > 1 && *n != g {
         return ParamSearch::Factor(g);
     }
     ParamSearch::Found(params)
 }
 
-/// Цепочка Лукаса: возвращает (V_k, V_{k+1}, Q^k) mod n, k ≥ 1.
-/// Удвоение: V_2k = V_k² − 2Q^k, V_{2k+1} = V_k·V_{k+1} − P·Q^k.
+use crate::arith::ModRing;
+
+/// Lucas chain: returns (V_k, V_{k+1}, Q^k) mod n, k ≥ 1.
+/// Doubling: V_2k = V_k² − 2Q^k, V_{2k+1} = V_k·V_{k+1} − P·Q^k.
 pub fn lucas_v(ring: &mut ModRing, lp: LucasParams, k: &Integer) -> (Integer, Integer, Integer) {
     let n = ring.modulus().clone();
     let (p, q) = (lp.p, lp.q);
@@ -135,12 +136,12 @@ pub fn lucas_v(ring: &mut ModRing, lp: LucasParams, k: &Integer) -> (Integer, In
 pub enum LucasResult {
     Pass,
     Fail,
-    /// Основной тест пройден, но не выполнено дополнительное условие.
+    /// The main test passed, but an extra condition did not hold.
     StrengthenFail(&'static str),
 }
 
-/// Тест Лукаса заданного вида; `strengthen` добавляет проверки
-/// V_{n+1} ≡ 2Q и Q^{(n+1)/2} ≡ Q·(Q/n) (mod n).
+/// Lucas test of the given kind; `strengthen` adds the checks
+/// V_{n+1} = 2Q and Q^{(n+1)/2} = Q·(Q/n) (mod n).
 pub fn test(ring: &mut ModRing, lp: LucasParams, kind: LucasKind, strengthen: bool) -> LucasResult {
     let n = ring.modulus().clone();
     let n_plus_1 = Integer::from(&n + 1u32);
@@ -200,18 +201,18 @@ pub fn test(ring: &mut ModRing, lp: LucasParams, kind: LucasKind, strengthen: bo
         return LucasResult::Pass;
     }
     if v_n1 != residue(2 * lp.q, &n) {
-        return LucasResult::StrengthenFail("V_{n+1} ≢ 2Q (mod n)");
+        return LucasResult::StrengthenFail("V_{n+1} != 2Q (mod n)");
     }
     if let Some(qh) = q_half {
-        let expected = residue(lp.q * jacobi(lp.q, &n) as i64, &n);
+        let expected = residue(lp.q * crate::arith::jacobi(lp.q, &n) as i64, &n);
         if qh != expected {
-            return LucasResult::StrengthenFail("Q^{(n+1)/2} ≢ Q·(Q/n) (mod n)");
+            return LucasResult::StrengthenFail("Q^{(n+1)/2} != Q·(Q/n) (mod n)");
         }
     }
     LucasResult::Pass
 }
 
-/// D·U_k = 2·V_{k+1} − P·V_k, а D обратимо, поэтому U_k ≡ 0 ⇔ 2V_{k+1} ≡ P·V_k.
+/// D·U_k = 2·V_{k+1} − P·V_k, and D is invertible, so U_k = 0 iff 2V_{k+1} = P·V_k.
 fn u_is_zero(ring: &mut ModRing, lp: LucasParams, v: &Integer, v_next: &Integer) -> bool {
     let mut x = Integer::from(v_next * 2u32);
     x -= Integer::from(v * lp.p);

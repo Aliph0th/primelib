@@ -1,52 +1,49 @@
-//! Заглушка GPU-движка (фича `gpu`, по умолчанию выключена).
+//! Stub of the GPU engine (feature `gpu`, off by default).
 //!
-//! # Что здесь должно быть
+//! # What belongs here
 //!
-//! GPU умеет массово умножать числа через NTT/FFT на целых или
-//! с плавающей точкой. Для тестов Люка–Лемера, Прота и LLR это идеально:
-//! это длинные последовательности одинаковых шагов «возвести в квадрат,
-//! вычесть константу, взять остаток», где накладные расходы на одно
-//! возведение в квадрат на единицу меньше — это пересылка данных между
-//! картой и процессором.
+//! A GPU can multiply many numbers through integer or floating-point NTT/FFT.
+//! That fits Lucas-Lehmer, Proth and LLR perfectly: they are long sequences
+//! of identical steps "square, subtract a constant, reduce", and the cost per
+//! step is dominated by host/device traffic rather than by the arithmetic.
 //!
-//! Ключевое требование к движку: **состояние живёт на карте всю пачку
-//! итераций**. Пересылка данных между картой и процессором — главное узкое
-//! место, поэтому `square_sub_many` обязан выполнить всю пачку ядром
-//! на карте и вернуть управление, не выгружая состояние.
+//! The key requirement: **the state stays on the device for the whole
+//! batch**. Host/device transfer is the main bottleneck, so `square_sub_many`
+//! must run the whole batch in a device kernel and return without extracting
+//! the state.
 //!
-//! План подключения:
+//! How to wire it up:
 //!
-//! 1. **Выбор API.** WGSL/compute-shaders (WebGPU), CUDA (через FFI к
-//!    `cudart`), OpenCL или Vulkan-compute. Сейчас в проекте нет ни одной
-//!    зависимости от такого API, поэтому фича `gpu` должна подключать крейт
-//!    сам (необязательная зависимость в `Cargo.toml` под фичей), чтобы
-//!    обязательная сборка осталась прежней.
-//! 2. **Представление.** Модуль `N = k·2^n ± 1` раскладывается на несколько
-//!    полос по основанию `B = 2^w`. Состояние — буфер в памяти карты.
-//!    `init` загружает начальное значение, `to_integer` — выгружает.
-//! 3. **Ядро пачки.** Один вызов ядра прогоняет `count` шагов
-//!    `a := a² − c (mod N)` с полной редукцией на карте. Для плавающих
-//!    FFT ошибка округления оценивается по границе: она растёт с log2(N) и
-//!    с числом свёрточных слагаемых. Если оценка превышает предел, шаг
-//!    объявляется недостоверным и движок возвращает
-//!    [`crate::engine::EngineError::Roundoff`] — тест поднимает ошибку наверх
-//!    и не выдаёт вердикт (например, сдвигает контрольную точку назад и
-//!    просит больший FFT).
-//! 4. **Ошибки.** Нет устройства или не хватает памяти на карте —
-//!    [`crate::engine::EngineError::Unavailable`] и
-//!    [`crate::engine::EngineError::OutOfMemory`]. Пачка итераций, упавшая
-//!    посреди счёта, не должна «тихо» выдать вердикт.
-//! 5. **Сверка.** `tests/engine_conformance.rs` уже сравнивает любой движок
-//!    с GMP на общих числах; новый движок подключается к нему и получает
-//!    проверку на совпадение результатов.
+//! 1. **Pick an API.** WGSL compute shaders (WebGPU), CUDA (FFI to `cudart`),
+//!    OpenCL or Vulkan compute. The project has no dependency on any of them,
+//!    so the `gpu` feature must pull the crate itself (an optional dependency),
+//!    keeping the required build unchanged.
+//! 2. **Representation.** `N = k·2^n ± 1` is split into words of base
+//!    `B = 2^w`. The state is a buffer in device memory. `init` uploads the
+//!    initial value, `to_integer` downloads it.
+//! 3. **Batch kernel.** One kernel launch runs `count` steps of
+//!    `a := a² - c (mod N)` with full reduction on the device. For
+//!    floating-point FFTs the round-off is bounded from above: it grows with
+//!    log2(N) and with the number of convolution terms. When the bound exceeds
+//!    the limit the step is declared unreliable and the engine returns
+//!    [`crate::engine::EngineError::Roundoff`]: the test propagates it and
+//!    produces no verdict (for example by rolling the checkpoint back and
+//!    asking for a larger FFT).
+//! 4. **Errors.** No device or not enough device memory means
+//!    [`crate::engine::EngineError::Unavailable`] and
+//!    [`crate::engine::EngineError::OutOfMemory`]. A batch that failed midway
+//!    must never quietly produce a verdict.
+//! 5. **Cross-check.** `tests/engine_conformance.rs` already compares any
+//!    engine with GMP on general numbers; a new engine plugs in there and gets
+//!    a result consistency check for free.
 //!
-//! Сейчас движок не реализован: любой вызов паникует. Флаг `--engine gpu`
-//! при сборке без этой фичи печатает понятную ошибку.
+//! The engine is not implemented: every call panics. `--engine gpu` built
+//! without the feature prints a clear error.
 
 use super::{EngineError, ModEngine};
 use rug::Integer;
 
-/// Публичный фасад: только флаг `--engine gpu` и doc-комментарий.
+/// Public facade: only the `--engine gpu` flag and this documentation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GpuEngine;
 
@@ -57,7 +54,7 @@ impl GpuEngine {
 }
 
 impl ModEngine for GpuEngine {
-    /// Буфер в памяти карты: на CPU хранится только идентификатор.
+    /// A device buffer: only the identifier lives on the CPU.
     type State = Integer;
 
     fn name(&self) -> &'static str {
@@ -65,30 +62,30 @@ impl ModEngine for GpuEngine {
     }
 
     fn init(&mut self, _x: &Integer) -> Result<Self::State, EngineError> {
-        unimplemented!("gpu: загрузка начального значения в память карты")
+        unimplemented!("gpu: upload the initial value into device memory")
     }
 
     fn modulus(&self) -> &Integer {
-        unimplemented!("gpu: модуль хранится в памяти карты")
+        unimplemented!("gpu: the modulus lives in device memory")
     }
 
     fn square_sub(&mut self, _a: &mut Self::State, _c: u32) {
-        unimplemented!("gpu: один шаг ядром на карте")
+        unimplemented!("gpu: a single step in a device kernel")
     }
 
     fn mul_sub(&mut self, _a: &mut Self::State, _b: &Self::State, _c: u32) {
-        unimplemented!("gpu: умножение на карте")
+        unimplemented!("gpu: multiplication on the device")
     }
 
     fn square_sub_many(&mut self, _a: &mut Self::State, _c: u32, _count: u64) {
-        unimplemented!("gpu: пачка итераций целиком на карте, без пересылки состояния")
+        unimplemented!("gpu: the whole batch on the device, without transferring the state")
     }
 
     fn to_integer(&mut self, _a: &Self::State) -> Integer {
-        unimplemented!("gpu: выгрузка состояния с карты")
+        unimplemented!("gpu: download the state from the device")
     }
 
     fn is_zero(&mut self, _a: &Self::State) -> bool {
-        unimplemented!("gpu: gpu-редирект сравнения из ядра или выгрузка одного слова")
+        unimplemented!("gpu: compare in the kernel or download a single word")
     }
 }

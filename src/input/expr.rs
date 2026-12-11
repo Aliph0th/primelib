@@ -2,7 +2,7 @@ use rug::ops::Pow;
 use rug::Integer;
 use std::fmt;
 
-/// Предел размера результата возведения в степень, бит.
+/// Upper bound on the size of a power result, in bits.
 const MAX_POW_BITS: u64 = 1 << 33;
 
 #[derive(Debug)]
@@ -13,7 +13,7 @@ pub struct ExprError {
 
 impl fmt::Display for ExprError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "позиция {}: {}", self.pos + 1, self.msg)
+        write!(f, "position {}: {}", self.pos + 1, self.msg)
     }
 }
 
@@ -21,12 +21,12 @@ impl std::error::Error for ExprError {}
 
 type R = Result<Integer, ExprError>;
 
-/// Грамматика:
+/// Grammar:
 ///   expr  = term (('+' | '-') term)*
 ///   term  = power ('*' power)*
 ///   power = unary (('^' | '**') power)?
 ///   unary = '-' unary | '(' expr ')' | number
-///   number = десятичное | 0x… | 0b…, допускается '_'
+///   number = decimal | 0x… | 0b…, underscores allowed
 pub fn parse_expression(src: &str) -> R {
     let mut p = Parser {
         s: src.as_bytes(),
@@ -35,7 +35,7 @@ pub fn parse_expression(src: &str) -> R {
     let v = p.expr()?;
     p.skip_ws();
     if p.pos != p.s.len() {
-        return Err(p.err("лишние символы"));
+        return Err(p.err("unexpected trailing characters"));
     }
     Ok(v)
 }
@@ -106,12 +106,12 @@ impl Parser<'_> {
         let exp = self.power()?;
         let e = exp.to_u32().ok_or(ExprError {
             pos: at,
-            msg: "показатель вне 0..2^32".into(),
+            msg: "exponent outside 0..2^32".into(),
         })?;
         if base.significant_bits() as u64 * e as u64 > MAX_POW_BITS {
             return Err(ExprError {
                 pos: at,
-                msg: "результат слишком большой".into(),
+                msg: "the result would be too large".into(),
             });
         }
         Ok(base.pow(e))
@@ -127,14 +127,14 @@ impl Parser<'_> {
                 self.pos += 1;
                 let v = self.expr()?;
                 if self.peek() != Some(b')') {
-                    return Err(self.err("ожидалась ')'"));
+                    return Err(self.err("expected ')'"));
                 }
                 self.pos += 1;
                 Ok(v)
             }
             Some(c) if c.is_ascii_digit() => self.number(),
-            Some(_) => Err(self.err("ожидалось число")),
-            None => Err(self.err("неожиданный конец выражения")),
+            Some(_) => Err(self.err("expected a number")),
+            None => Err(self.err("unexpected end of expression")),
         }
     }
 
@@ -161,7 +161,7 @@ impl Parser<'_> {
             .collect();
         Integer::from_str_radix(&digits, radix).map_err(|_| ExprError {
             pos: start,
-            msg: "некорректное число".into(),
+            msg: "invalid number".into(),
         })
     }
 }

@@ -1,12 +1,12 @@
 use rug::rand::RandState;
 use rug::Integer;
 
-/// ψ12 и ψ13 (Sorenson, Webster 2015): наименьшие сильные псевдопростые
-/// одновременно по первым 12 и 13 простым основаниям.
+/// ψ12 and ψ13 (Sorenson, Webster 2015): the smallest strong pseudoprimes
+/// to the first 12 and first 13 prime bases simultaneously.
 const PSI_12: &str = "318665857834031151167461";
 const PSI_13: &str = "3317044064679887385961981";
 
-/// Набор оснований, для которого ответ Миллера–Рабина строго доказан, если n меньше границы.
+/// A base set for which Miller-Rabin is proven if n is below the bound.
 pub fn deterministic(n: &Integer) -> Option<Vec<Integer>> {
     let count = if *n < parse(PSI_12) {
         12
@@ -26,7 +26,7 @@ pub fn first_primes(count: usize) -> Vec<Integer> {
         .collect()
 }
 
-/// Случайные основания из [2, n − 2].
+/// Random bases from [2, n − 2].
 pub fn random(n: &Integer, count: usize, seed: u64) -> Vec<Integer> {
     let mut rng = RandState::new();
     rng.seed(&Integer::from(seed));
@@ -37,10 +37,10 @@ pub fn random(n: &Integer, count: usize, seed: u64) -> Vec<Integer> {
 }
 
 fn parse(s: &str) -> Integer {
-    s.parse().expect("константа корректна")
+    s.parse().expect("the constant is valid")
 }
 
-/// Верхняя граница k-го простого: k·(ln k + ln ln k) при k ≥ 6.
+/// Upper bound on the k-th prime: k·(ln k + ln ln k) for k ≥ 6.
 fn count_bound(count: usize) -> u32 {
     if count < 6 {
         return 13;

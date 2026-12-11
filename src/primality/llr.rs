@@ -1,32 +1,33 @@
-//! Тест Люка–Лемера–Ризеля (LLR) для чисел N = k·2^n − 1
-//! (k нечётное, k < 2^n, n > 2).
+//! Lucas-Lehmer-Riesel (LLR) test for numbers N = k·2^n − 1
+//! (odd k, k < 2^n, n > 2).
 //!
-//! Алгоритм: старт u₀ = V_k(P, 1) mod N, затем n − 2 шагов
-//! u = u² − 2 (mod N). N простое тогда и только тогда, когда u ≡ 0.
-//! При k = 1 вызывается тест Люка–Лемера.
+//! Algorithm: start u0 = V_k(P, 1) mod N, then n − 2 steps of
+//! u = u² − 2 (mod N). N is prime if and only if u ≡ 0.
+//! For k = 1 the Lucas-Lehmer test is used instead.
 //!
-//! Стартовое значение — последовательность Люка с Q = 1. Лестница удвоений
-//! работает с парой (V_m, V_{m+1}), состоит из шагов
-//! [`ModEngine::square_sub`] и [`ModEngine::mul_sub`] и годится для любого
-//! движка.
+//! The start value is a Lucas sequence with Q = 1. The doubling ladder
+//! works on the pair (V_m, V_{m+1}), consists only of
+//! [`ModEngine::square_sub`] and [`ModEngine::mul_sub`] steps, and therefore
+//! runs on any engine.
 
 use super::special::SpecialForm;
 use super::{trial, Outcome, Pipeline, Stage, Step, Verdict};
 use crate::arith::{gcd_small, jacobi};
 use crate::engine::{resume_from, Driver, EngineError, EngineResult, GmpEngine, ModEngine, RunConfig};
+use crate::progress::Progress;
 use rug::Integer;
 
-/// Сколько значений P перебирать в универсальном подборе.
+/// How many values of P to try in the universal search.
 pub const MAX_P_ATTEMPTS: u64 = 1000;
 
-/// Имя вида для контрольных точек.
+/// Checkpoint form name.
 pub const FORM: &str = "llr";
 
 #[derive(Clone, Debug)]
 pub struct LlrConfig {
     pub run: RunConfig,
-    /// Разрешить быстрый путь P = 4 (он проверен в тестах на совпадение
-    /// с универсальным подбором).
+    /// Allow the P = 4 fast path (proven to agree with the universal search
+    /// in the tests).
     pub fast_path: bool,
 }
 
@@ -39,73 +40,82 @@ impl Default for LlrConfig {
     }
 }
 
-/// Итог LLR для отчёта.
+/// LLR result for the report.
 #[derive(Clone, Debug)]
 pub struct LlrReport {
-    /// Параметр P последовательности Лукаса.
+    /// Lucas sequence parameter P.
     pub p: u64,
-    /// Стартовое значение u₀ = V_k(P, 1) mod N.
+    /// Start value u0 = V_k(P, 1) mod N.
     pub u0: Integer,
-    /// Использован быстрый путь P = 4.
+    /// The P = 4 fast path was used.
     pub fast_path: bool,
-    /// Продолжено с контрольной точки.
+    /// Resumed from a checkpoint.
     pub resumed: bool,
 }
 
-/// Тест LLR. `form` — вид числа из [`super::special::detect_form`].
-pub fn check(form: &SpecialForm, cfg: &LlrConfig) -> EngineResult<(Outcome, Option<LlrReport>)> {
+/// LLR test. `form` comes from [`super::special::detect_form`].
+pub fn check(
+    form: &SpecialForm,
+    cfg: &LlrConfig,
+    progress: Option<&mut Progress>,
+) -> EngineResult<(Outcome, Option<LlrReport>)> {
     cfg.run.engine.ensure_available()?;
     let n = modulus(form);
     let (k, exp) = (form.k.clone(), form.exponent as u64);
     let mut pipe = Pipeline::new();
+    pipe.stage("trial division");
+    pipe.stage("perfect square check");
+    pipe.stage("start value u0 = V_k(P, 1)");
 
-    if let Some(v) = pipe.run("пробное деление", || {
-        trial::prechecks(&n, cfg.run.trial_limit)
-    }) {
+    let mut bar: Option<&mut Progress> = progress;
+    if let Some(bar) = bar.as_mut() {
+        bar.stages(format!("LLR, {k}*2^{exp} - 1: prechecks"), 3);
+    }
+
+    if let Some(v) = pipe.run_next(|| trial::prechecks(&n, cfg.run.trial_limit)) {
         return Ok((pipe.finish(v), None));
     }
     if !form.provable {
         pipe.note(format!(
-            "k = {k} ≥ 2^{exp}: это вне области теоремы LLR, ответ будет не доказательством"
+            "k = {k} >= 2^{exp}: this is outside the LLR theorem, so the answer will not be a proof"
         ));
     }
     if exp < 3 {
         return Err(EngineError::Invalid(format!(
-            "тест LLR требует n > 2, а здесь n = {exp}"
+            "the LLR test requires n > 2, but n = {exp}"
         )));
     }
-    if n.is_perfect_square() {
-        return Ok((pipe.finish(Verdict::NotPrime("N — полный квадрат".into())), None));
-    }
-
+    let square = n.is_perfect_square();
     let mut picked = None;
-    if let Some(v) = pipe.run(
-        "выбор стартового значения u₀ = V_k(P, 1)",
-        || match pick_start(&n, &k, cfg.fast_path) {
+    if let Some(v) = pipe.run_next(|| {
+        if square {
+            return Step::Stop(Verdict::NotPrime("N is a perfect square".into()));
+        }
+        match pick_start(&n, &k, cfg.fast_path) {
             StartChoice::Found { p, fast } => {
                 picked = Some((p, fast));
                 Step::Pass
             }
             StartChoice::Factor(g) => Step::Stop(Verdict::NotPrime(format!(
-                "НОД(N, {g}) = {g} > 1 при подборе P: N составное"
+                "gcd(N, {g}) = {g} > 1 while selecting P: N is composite"
             ))),
             StartChoice::NotFound(_) => Step::Pass,
-        },
-    ) {
+        }
+    }) {
         return Ok((pipe.finish(v), None));
     }
     let Some((p, fast)) = picked else {
         return Err(EngineError::Invalid(format!(
-            "не удалось подобрать стартовое значение: среди первых {} значений P нет пары \
-             с ((P−2)/N) = +1 и ((P+2)/N) = −1",
+            "cannot select a start value: among the first {} values of P there is no pair with \
+             ((P−2)/N) = +1 and ((P+2)/N) = -1",
             MAX_P_ATTEMPTS
         )));
     };
 
     let u0 = ladder_value(&n, &k, p)?;
     pipe.note(format!(
-        "старт LLR: P = {p}{}, u₀ = V_{k}(P, 1) = {}",
-        if fast { " (быстрый путь)" } else { "" },
+        "LLR start: P = {p}{}, u0 = V_{k}(P, 1) = {}",
+        if fast { " (fast path)" } else { "" },
         shorten(&u0)
     ));
 
@@ -117,7 +127,10 @@ pub fn check(form: &SpecialForm, cfg: &LlrConfig) -> EngineResult<(Outcome, Opti
     ];
     let resume = resume_from(&cfg.run, FORM, &params, iterations);
     if let Some(w) = &resume.warning {
-        eprintln!("предупреждение: {w}");
+        eprintln!("warning: {w}");
+    }
+    if let Some(b) = bar.as_deref_mut() {
+        b.clear();
     }
     let started = std::time::Instant::now();
     let mut engine = GmpEngine::new(&n, cfg.run.ring());
@@ -135,18 +148,18 @@ pub fn check(form: &SpecialForm, cfg: &LlrConfig) -> EngineResult<(Outcome, Opti
         resume.done(),
     );
     driver.advance(&mut u, 2, iterations - resume.done())?;
+    driver.finish();
     let value = driver.to_integer(&u);
-    let millis = started.elapsed().as_secs_f64() * 1e3;
     pipe.push(Stage {
         name: format!(
-            "тест LLR: n − 2 = {iterations} шагов u = u² − 2, движок {}",
+            "LLR test: n − 2 = {iterations} steps of u = u^2 - 2, engine {}",
             cfg.run.engine.name()
         ),
-        millis,
+        millis: started.elapsed().as_secs_f64() * 1e3,
         result: format!(
-            "u₀ = V_{k}({p}, 1){}",
+            "u0 = V_{k}({p}, 1){}",
             if resume.point.is_some() {
-                ", продолжено с контрольной точки"
+                ", resumed from a checkpoint"
             } else {
                 ""
             }
@@ -161,11 +174,10 @@ pub fn check(form: &SpecialForm, cfg: &LlrConfig) -> EngineResult<(Outcome, Opti
     };
     let verdict = if value == 0 {
         Verdict::Prime(format!(
-            "тест LLR: после {} шагов u ≡ 0 (mod N), простота доказана",
-            iterations
+            "LLR: after {iterations} steps u = 0 (mod N), primality proved"
         ))
     } else {
-        Verdict::NotPrime(format!("тест LLR: после {} шагов u ≢ 0 (mod N)", iterations))
+        Verdict::NotPrime(format!("LLR: after {iterations} steps u != 0 (mod N)"))
     };
     Ok((pipe.finish(verdict), Some(report)))
 }
@@ -175,30 +187,30 @@ pub fn modulus(form: &SpecialForm) -> Integer {
     Integer::from(&form.k << form.exponent) - 1u32
 }
 
-/// Краткая запись длинного числа: первые и последние 8 цифр.
+/// Short form of a long number: the first and last 8 digits.
 pub fn shorten(x: &Integer) -> String {
     let s = x.to_string();
     if s.len() <= 24 {
         s
     } else {
-        format!("{}…{}", &s[..8], &s[s.len() - 8..])
+        format!("{}...{}", &s[..8], &s[s.len() - 8..])
     }
 }
 
-/// Выбор стартового значения.
+/// Start value choice.
 pub enum StartChoice {
     Found {
         p: u64,
         fast: bool,
     },
-    /// НОД(N, P² − 4) > 1 — найден делитель.
+    /// gcd(N, P² − 4) > 1 — a factor was found.
     Factor(u64),
     NotFound(u64),
 }
 
-/// Универсальный подбор P: ((P−2)/N) = +1 и ((P+2)/N) = −1, P = 3, 4, 5, …
+/// Universal search for P: ((P−2)/N) = +1 and ((P+2)/N) = −1, P = 3, 4, 5, …
 ///
-/// Быстрый путь P = 4 (k не кратно 3): нужны (2/N) = +1 и (6/N) = −1.
+/// Fast path P = 4 (k not divisible by 3): requires (2/N) = +1 and (6/N) = −1.
 pub fn pick_start(n: &Integer, k: &Integer, fast_path: bool) -> StartChoice {
     if fast_path && k.mod_u(3) != 0 && jacobi(2, n) == 1 && jacobi(6, n) == -1 {
         return StartChoice::Found { p: 4, fast: true };
@@ -228,17 +240,17 @@ pub fn pick_start(n: &Integer, k: &Integer, fast_path: bool) -> StartChoice {
     StartChoice::NotFound(p - 3)
 }
 
-/// u₀ = V_k(P, 1) mod N.
+/// u0 = V_k(P, 1) mod N.
 pub fn ladder_value(n: &Integer, k: &Integer, p: u64) -> EngineResult<Integer> {
     let mut engine = GmpEngine::new(n, RunConfig::default().ring());
     ladder(&mut engine, k, p as u32)
 }
 
-/// Лестница удвоений V_k(P, 1): пара (V_m, V_{m+1}),
+/// Doubling ladder for V_k(P, 1): the pair (V_m, V_{m+1}),
 /// V_{2m} = V_m² − 2, V_{2m+1} = V_m·V_{m+1} − P.
 ///
-/// Функция обобщена над [`ModEngine`]: используются только `square_sub`
-/// и `mul_sub`, поэтому её может исполнить любой движок, включая GPU.
+/// Generic over [`ModEngine`]: only `square_sub` and `mul_sub` are used, so
+/// any engine, including a GPU one, can run it.
 pub fn ladder(engine: &mut dyn ModEngine<State = Integer>, k: &Integer, p: u32) -> EngineResult<Integer> {
     let bits = k.significant_bits() as i64;
     if bits == 0 {
@@ -248,8 +260,8 @@ pub fn ladder(engine: &mut dyn ModEngine<State = Integer>, k: &Integer, p: u32) 
     let mut vk1 = engine.init(&Integer::from(Integer::from(p) * p - 2u32))?;
     for i in (0..bits - 1).rev() {
         if k.get_bit(i as u32) {
-            // (V_{2m+1}, V_{2m+2}): сначала считаем V_{2m+2} от старого V_{m+1},
-            // затем V_{2m+1} = V_m·V_{m+1} − P.
+            // (V_{2m+1}, V_{2m+2}): compute V_{2m+2} from the old V_{m+1},
+            // then V_{2m+1} = V_m·V_{m+1} − P.
             let mut doubled = vk1.clone();
             engine.square_sub(&mut doubled, 2);
             engine.mul_sub(&mut vk, &vk1, p);

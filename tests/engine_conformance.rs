@@ -1,5 +1,5 @@
-//! Сверка движка с эталонной арифметикой `ModRing` и проверка редукции
-//! `kb` для чисел вида k·2^n ± 1.
+//! Cross-checks the engine against the reference `ModRing` arithmetic and
+//! the `kb` reduction for numbers of the form k*2^n ± 1.
 
 use primelib::arith::{ModRing, PowMethod, ReductionMode, RingConfig};
 use primelib::engine::{EngineKind, GmpEngine, ModEngine};
@@ -24,7 +24,7 @@ const MODES: [ReductionMode; 4] = [
     ReductionMode::Kb,
 ];
 
-/// Модули всех видов, включая Мерсенна, Ферма, Прота, Ризеля и общий случай.
+/// Moduli of every form: Mersenne, Fermat, Proth, Riesel and a general one.
 fn moduli() -> Vec<Integer> {
     vec![
         num("2^127-1"),
@@ -83,7 +83,7 @@ fn engine_matches_modring_for_every_reduction() {
                 b.square_mut();
                 b -= 2;
                 ring.reduce(&mut b);
-                assert_eq!(a, b, "square_sub для {n} ({mode:?})");
+                assert_eq!(a, b, "square_sub for {n} ({mode:?})");
             }
         }
     }
@@ -105,14 +105,14 @@ fn batched_squares_equal_single_steps() {
                 engine.square_sub(&mut b, 2);
             }
             engine.square_sub_many(&mut a, 2, 37);
-            assert_eq!(a, b, "пачка из 37 шагов для {n} ({mode:?})");
+            assert_eq!(a, b, "a batch of 37 steps for {n} ({mode:?})");
 
-            // Пачка по 1000 — ровно как основной цикл тестов.
+            // A batch of 1000, exactly as the main test loop does it.
             engine.square_sub_many(&mut a, 2, 1000);
             for _ in 0..1000 {
                 engine.square_sub(&mut b, 2);
             }
-            assert_eq!(a, b, "пачка из 1000 шагов");
+            assert_eq!(a, b, "a batch of 1000 steps");
         }
     }
 }
@@ -135,20 +135,14 @@ fn mul_sub_matches_reference() {
 
 #[test]
 fn kb_reduction_matches_division() {
-    // Только модули, где kb включается (m ≥ 64).
-    let cases = [
-        ("3*2^100+1", false),
-        ("3*2^100-1", true),
-        ("5*2^200-1", true),
-        ("7*2^301+1", false),
-        ("2^521-1", true),
-    ];
-    for (text, _) in cases {
+    // Only moduli where kb turns on (m >= 64).
+    let cases = ["3*2^100+1", "3*2^100-1", "5*2^200-1", "7*2^301+1", "2^521-1"];
+    for text in cases {
         let n = num(text);
         let mut kb = ModRing::new(&n, cfg(ReductionMode::Kb));
         let mut div = ModRing::new(&n, cfg(ReductionMode::Division));
         if matches!(kb.reduction(), primelib::arith::Reduction::Kb { .. }) {
-            assert_ne!(kb.reduction(), div.reduction(), "{text}: kb не включился");
+            assert_ne!(kb.reduction(), div.reduction(), "{text}: kb did not turn on");
         }
         for x in random_values(&n, 0xabcdef) {
             let (mut a, mut b) = (x.clone(), x.clone());
@@ -156,7 +150,7 @@ fn kb_reduction_matches_division() {
             div.reduce(&mut b);
             assert_eq!(a, b, "{x} mod {text}");
         }
-        // Границы: 0, N−1, N, (N−1)².
+        // Boundaries: 0, N-1, N, (N-1)^2.
         for x in [
             Integer::from(0),
             Integer::from(&n - 1u32),
@@ -166,28 +160,28 @@ fn kb_reduction_matches_division() {
             let (mut a, mut b) = (x.clone(), x.clone());
             kb.reduce(&mut a);
             div.reduce(&mut b);
-            assert_eq!(a, b, "граница {x} mod {text}");
+            assert_eq!(a, b, "boundary {x} mod {text}");
         }
     }
 }
 
 #[test]
 fn kb_is_used_by_auto_for_proth_and_riesel() {
-    // auto включает kb для Прота и Ризеля при n ≥ 256 и k, влезающем в u64.
+    // auto enables kb for Proth and Riesel when n >= 256 and k fits a u64.
     for text in ["5*2^300-1", "3*2^256+1"] {
         let n = num(text);
         let ring = ModRing::new(&n, cfg(ReductionMode::Auto));
         assert!(
             matches!(ring.reduction(), primelib::arith::Reduction::Kb { .. }),
-            "{text}: auto должен включать kb, а включил {}",
+            "{text}: auto must enable kb, but chose {}",
             ring.reduction()
         );
     }
-    // Ниже порога n < 256 остаётся деление: на коротких числах выигрыша нет.
+    // Below the n < 256 threshold plain division stays: short numbers gain nothing.
     let n = num("5*2^200-1");
     let ring = ModRing::new(&n, cfg(ReductionMode::Auto));
     assert!(!matches!(ring.reduction(), primelib::arith::Reduction::Kb { .. }));
-    // Мерсенн остаётся на сдвигах.
+    // Mersenne numbers keep the shift reduction.
     let n = num("2^521-1");
     let ring = ModRing::new(&n, cfg(ReductionMode::Auto));
     assert!(matches!(
@@ -211,7 +205,7 @@ fn engine_state_is_always_in_range() {
             let mut a = engine.init(&num("123456789012345678901234567890")).unwrap();
             for _ in 0..50 {
                 engine.square_sub(&mut a, 2);
-                assert!(a >= 0 && a < n, "состояние вне [0, N) при {mode:?}");
+                assert!(a >= 0 && a < n, "state outside [0, N) for {mode:?}");
             }
             assert!(!engine.is_zero(&a) || a == 0);
             assert_eq!(engine.to_integer(&a), a);

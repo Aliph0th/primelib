@@ -1,9 +1,10 @@
 use super::{bases, trial, Outcome, Pipeline, Step, Verdict};
 use crate::arith::{ModRing, RingConfig};
+use crate::progress::Progress;
 use rayon::prelude::*;
 use rug::Integer;
 
-/// Сильный тест для фиксированного n: n − 1 = 2^s · d, d нечётно.
+/// Strong test for a fixed n: n − 1 = 2^s · d, with d odd.
 #[derive(Clone, Debug)]
 pub struct MillerRabin {
     ring: ModRing,
@@ -13,7 +14,7 @@ pub struct MillerRabin {
 }
 
 impl MillerRabin {
-    /// n нечётно и больше 3.
+    /// n is odd and greater than 3.
     pub fn new(ring: ModRing) -> Self {
         let n_minus_1 = Integer::from(ring.modulus() - 1u32);
         let s = n_minus_1.find_one(0).expect("n > 1");
@@ -26,7 +27,11 @@ impl MillerRabin {
         }
     }
 
-    /// true — n сильное вероятно простое по основанию `base`.
+    pub fn reduction(&self) -> &crate::arith::Reduction {
+        self.ring.reduction()
+    }
+
+    /// true — n is a strong probable prime to `base`.
     pub fn passes(&mut self, base: &Integer) -> bool {
         let mut a = base.clone();
         self.ring.reduce(&mut a);
@@ -49,7 +54,7 @@ impl MillerRabin {
         false
     }
 
-    /// Проверяет все основания (параллельно), возвращает свидетеля составности.
+    /// Checks all bases (in parallel) and returns a witness of compositeness.
     pub fn find_witness(&self, bases: &[Integer], threads: usize) -> Option<Integer> {
         if threads == 1 || bases.len() < 2 {
             let mut mr = self.clone();
@@ -58,7 +63,7 @@ impl MillerRabin {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .build()
-            .expect("пул потоков");
+            .expect("thread pool");
         pool.install(|| {
             bases
                 .par_iter()
@@ -83,11 +88,21 @@ pub struct MrConfig {
 
 pub const DEFAULT_ROUNDS: usize = 20;
 
-pub fn check(n: &Integer, cfg: &MrConfig) -> Outcome {
+/// Runs the Miller-Rabin test. `progress` draws a stage bar when `Some`.
+pub fn check(n: &Integer, cfg: &MrConfig, progress: Option<&mut Progress>) -> Outcome {
     let mut p = Pipeline::new();
-    if let Some(v) = p.run("предварительные проверки", || {
-        trial::prechecks(n, cfg.trial_limit)
-    }) {
+    p.stage("prechecks");
+    p.stage("strong test");
+
+    let mut bar = progress;
+    if let Some(bar) = bar.as_mut() {
+        bar.stages("Miller-Rabin", 2);
+    }
+
+    if let Some(v) = p.run_next(|| trial::prechecks(n, cfg.trial_limit)) {
+        if let Some(bar) = bar.as_mut() {
+            bar.finish_with("prechecks - composite");
+        }
         return p.finish(v);
     }
 
@@ -111,33 +126,43 @@ pub fn check(n: &Integer, cfg: &MrConfig) -> Outcome {
     };
 
     let mr = MillerRabin::new(ModRing::new(n, cfg.ring));
-    p.note(format!("сокращение по модулю: {}", mr.ring.reduction()));
+    p.note(format!("modular reduction: {}", mr.reduction()));
     if random_count > 0 {
-        p.note(format!("seed случайных оснований: {}", cfg.seed));
+        p.note(format!("random base seed: {}", cfg.seed));
+    }
+    if let Some(bar) = bar.as_mut() {
+        bar.set_prefix(format!("Miller-Rabin, {} bases", list.len()));
     }
 
-    let name = if proven {
-        format!("Миллер–Рабин, детерминированный набор, оснований: {}", list.len())
+    let label = if proven {
+        format!("Miller-Rabin, deterministic set of {} bases", list.len())
     } else {
         format!(
-            "Миллер–Рабин, оснований: {} (из них случайных: {random_count})",
+            "Miller-Rabin, {} bases (of which {random_count} random)",
             list.len()
         )
     };
-    if let Some(v) = p.run(name, || match mr.find_witness(&list, cfg.threads) {
+    if let Some(v) = p.run_next(|| match mr.find_witness(&list, cfg.threads) {
         Some(w) => Step::Stop(Verdict::NotPrime(format!(
-            "основание {w} — свидетель составности"
+            "base {w} is a witness of compositeness"
         ))),
         None => Step::Pass,
     }) {
+        if let Some(bar) = bar.as_mut() {
+            bar.finish_with("strong test - composite");
+        }
         return p.finish(v);
+    }
+    if let Some(bar) = bar.as_mut() {
+        bar.set_prefix(label);
+        bar.finish_with("strong test - passed");
     }
 
     let verdict = if proven {
-        Verdict::Prime("n меньше границы, для которой набор оснований проверен полностью".into())
+        Verdict::Prime("n is below the bound where this base set is exhaustive".into())
     } else {
         Verdict::ProbablePrime(format!(
-            "оснований пройдено: {}; вероятность ошибки по случайным ≤ 4^−{random_count}",
+            "{} bases passed; the error probability over the random ones is at most 4^-{random_count}",
             list.len()
         ))
     };

@@ -1,4 +1,4 @@
-/// Простые числа до `limit` включительно (решето Эратосфена по нечётным).
+/// Primes up to `limit` inclusive (Eratosthenes sieve over odd numbers only).
 pub fn small_primes(limit: u32) -> Vec<u32> {
     if limit < 2 {
         return Vec::new();

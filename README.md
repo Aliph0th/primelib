@@ -1,80 +1,81 @@
 # primelib
 
-Консольная программа на Rust для проверки произвольно больших чисел на простоту. Поддерживает пять тестов:
+A command-line tool in Rust for primality testing of arbitrarily large integers. Five tests are supported:
 
-- **Миллер–Рабин** (`mr`): случайные или заданные основания, детерминированный режим для небольших чисел.
-- **Baillie–PSW** (`bpsw`): Миллер–Рабин по одному основанию, затем тест Лукаса одного из трёх видов.
-- **Люка–Лемера** (`lucas-lehmer`, `ll`): для чисел Мерсенна \(N = 2^p - 1\). Тест детерминированный.
-- **Прота** (`proth`): для \(N = k\cdot 2^n + 1\) с нечётным \(k < 2^n\). Тест детерминированный.
-- **Люка–Лемера–Ризеля** (`llr`): для \(N = k\cdot 2^n - 1\) с нечётным \(k < 2^n\). Тест детерминированный.
+- **Miller-Rabin** (`mr`): random or explicitly given bases, a deterministic mode for smaller numbers.
+- **Baillie-PSW** (`bpsw`): Miller-Rabin to one base, then a Lucas test of one of three kinds.
+- **Lucas-Lehmer** (`lucas-lehmer`, `ll`): for Mersenne numbers N = 2^p - 1. A deterministic test.
+- **Proth** (`proth`): for N = k*2^n + 1 with odd k < 2^n. A deterministic test.
+- **Lucas-Lehmer-Riesel** (`llr`): for N = k*2^n - 1 with odd k < 2^n. A deterministic test.
 
-Плюс подкоманда `special`, которая сама определяет вид числа и запускает подходящий тест.
+Plus the `special` subcommand, which detects the form of the number and runs the matching test.
 
-Длинная арифметика берётся из GMP через крейт [rug](https://crates.io/crates/rug): умножение, возведение в квадрат, деление с остатком, сдвиги. Сами тесты написаны в проекте и не вызывают готовые функции проверки простоты (`is_probably_prime`, `jacobi` и т. п.). Свои здесь:
+Long arithmetic comes from GMP through the [rug](https://crates.io/crates/rug) crate: multiplication, squaring, division with remainder, shifts. The tests themselves are written in this project and never call ready-made primality functions (`is_probably_prime`, `jacobi` and the like). Implemented here:
 
-- разложение \(n-1\) и \(n+1\) на степень двойки и нечётную часть;
-- раунды Миллера–Рабина;
-- выбор параметров Лукаса и сами последовательности Лукаса;
-- символ Якоби;
-- возведение в степень по модулю скользящим окном;
-- быстрое сокращение по модулю для чисел вида \(2^k \pm 1\) и \(k\cdot 2^n \pm 1\);
-- редукция Барретта;
-- тесты Люка–Лемера, Прота и LLR;
-- сменный движок арифметики по модулю (трейт `ModEngine`);
-- пробное деление и решето.
-
----
-
-## Содержание
-
-1. [Сборка на Windows](#сборка-на-windows)
-2. [Сборка на Linux и macOS](#сборка-на-linux-и-macos)
-3. [Быстрый старт](#быстрый-старт)
-4. [Как задать число](#как-задать-число)
-5. [Общие флаги](#общие-флаги)
-6. [Команда mr](#команда-mr--миллеррабин)
-7. [Команда bpsw](#команда-bpsw--baillie-psw)
-8. [Особые тесты: ll, proth, llr, special](#особые-тесты-ll-proth-llr-special)
-9. [Вывод и коды возврата](#вывод-и-коды-возврата)
-10. [Как это работает](#как-это-работает)
-11. [Производительность](#производительность)
-12. [Структура проекта](#структура-проекта)
-13. [Тесты](#тесты)
+- splitting n-1 and n+1 into a power of two and an odd part;
+- Miller-Rabin rounds;
+- Lucas parameter selection and the Lucas sequences themselves;
+- the Jacobi symbol;
+- sliding-window modular exponentiation;
+- fast modular reduction for numbers of the form 2^k +/- 1 and k*2^n +/- 1;
+- Barrett reduction;
+- the Lucas-Lehmer, Proth and LLR tests;
+- a swappable modular arithmetic engine (the `ModEngine` trait);
+- progress bars and resumable checkpoints for long tests;
+- trial division and a sieve.
 
 ---
 
-## Сборка на Windows
+## Contents
 
-GMP — библиотека на C. Крейт `gmp-mpfr-sys`, на котором держится rug, собирает её из исходников при первой сборке проекта. Для этого на Windows нужны **GNU-набор инструментов Rust** (вариант Rust, который использует компилятор GCC вместо компилятора Microsoft) и **MSYS2** (среда с Unix-утилитами `make`, `m4` и компилятором GCC для Windows). Обычный набор `msvc` этим крейтом не поддерживается ([документация gmp-mpfr-sys](https://docs.rs/gmp-mpfr-sys/latest/gmp_mpfr_sys/)).
+1. [Building on Windows](#building-on-windows)
+2. [Building on Linux and macOS](#building-on-linux-and-macos)
+3. [Quick start](#quick-start)
+4. [Specifying the number](#specifying-the-number)
+5. [Common flags](#common-flags)
+6. [The mr command](#the-mr-command)
+7. [The bpsw command](#the-bpsw-command)
+8. [Special tests: ll, proth, llr, special](#special-tests)
+9. [Output and exit codes](#output-and-exit-codes)
+10. [How it works](#how-it-works)
+11. [Performance](#performance)
+12. [Project layout](#project-layout)
+13. [Tests](#tests)
 
-1. Установите Rust через [rustup](https://rustup.rs) и добавьте GNU-набор:
+---
+
+## Building on Windows
+
+GMP is a C library. The `gmp-mpfr-sys` crate, on which rug is built, compiles it from source the first time the project is built. On Windows this needs the **GNU toolchain of Rust** (the Rust variant that uses GCC instead of Microsoft's compiler) and **MSYS2** (an environment with the Unix tools `make`, `m4` and a Windows GCC compiler). The regular `msvc` toolchain is not supported by that crate (see the [gmp-mpfr-sys documentation](https://docs.rs/gmp-mpfr-sys/latest/gmp_mpfr_sys/)).
+
+1. Install Rust through [rustup](https://rustup.rs) and add the GNU toolchain:
    ```
    rustup toolchain install stable-x86_64-pc-windows-gnu
    ```
-2. Установите [MSYS2](https://www.msys2.org). Откройте из меню «Пуск» терминал **MSYS2 MinGW x64** и выполните:
+2. Install [MSYS2](https://www.msys2.org). From the Start menu open the **MSYS2 MinGW x64** terminal and run:
    ```
    pacman -S pacman-mirrors
    pacman -S diffutils m4 make mingw-w64-x86_64-gcc
    ```
-3. В том же терминале сделайте `cargo` видимым и перейдите в папку проекта. **В пути не должно быть пробелов**, иначе сборка GMP упадёт.
+3. In the same terminal make `cargo` visible and go to the project directory. **The path must not contain spaces**, otherwise the GMP build fails.
    ```
    export PATH="$PATH:/c/Users/$USERNAME/.cargo/bin"
    cd /d/primes/primelib
    rustup override set stable-x86_64-pc-windows-gnu
    cargo build --release
    ```
-4. Готовый файл — `target\release\primelib.exe`. Запускать его можно из любого терминала: PowerShell, cmd, Windows Terminal.
+4. The binary is `target\release\primelib.exe`. It can be started from any terminal: PowerShell, cmd, Windows Terminal.
 
-Первая сборка идёт несколько минут: GMP компилируется и прогоняет свои тесты. Результат кешируется в `%LOCALAPPDATA%\gmp-mpfr-sys`, поэтому следующие сборки быстрые.
+The first build takes several minutes: GMP is compiled and runs its own tests. The result is cached in `%LOCALAPPDATA%\gmp-mpfr-sys`, so later builds are fast.
 
-Особенности Windows:
+Windows notes:
 
-- **cmd.exe**: символ `^` здесь экранирующий. Берите выражение в двойные кавычки (`-n "2^127-1"`) или пишите степень как `**`: `-n 2**127-1`. В PowerShell достаточно кавычек.
-- **Кириллица в старом cmd**: если вывод отображается неправильно, выполните `chcp 65001`. В Windows Terminal и PowerShell всё работает сразу.
+- **cmd.exe**: `^` is the escape character there. Quote the expression (`-n "2^127-1"`) or write powers as `**`: `-n 2**127-1`. In PowerShell quotes are enough.
+- **Old cmd and non-ASCII output**: if characters render incorrectly, run `chcp 65001`. In Windows Terminal and PowerShell everything works out of the box.
 
-## Сборка на Linux и macOS
+## Building on Linux and macOS
 
-Linux: нужны `gcc`, `make`, `m4`, `diffutils`. macOS: `xcode-select --install`. Затем:
+Linux: `gcc`, `make`, `m4`, `diffutils` are required. macOS: `xcode-select --install`. Then:
 
 ```
 cargo build --release
@@ -83,7 +84,7 @@ cargo build --release
 
 ---
 
-## Быстрый старт
+## Quick start
 
 ```
 primelib lucas-lehmer --exponent 127
@@ -96,130 +97,132 @@ primelib llr   -n "3*2^55-1" --checkpoint llr.ckpt
 primelib special -n "2^4423-1"
 ```
 
-Пример вывода:
+Example output:
 
 ```
-Ввод:    2^21701-1
-Число:   44867916611904333479…57410828353511882751
-Размер:  21701 бит, 6533 десятичных цифр
-Тест:    BPSW (сильный тест Лукаса, параметры Селфриджа)
-         сокращение по модулю: сдвиги для 2^21701 − 1
-         параметры Лукаса: P = 1, Q = 2, D = -7
-Этапы:
-     841.6 мкс  предварительные проверки — пройден
-     187.72 мс  Миллер–Рабин, основание 2 — пройден
-       0.8 мкс  проверка на полный квадрат — пройден
-     714.85 мс  тест Лукаса: сильный + доп. проверки — пройден
+Input:   2^21701-1
+Number:  44867916611904333479...57410828353511882751
+Size:    21701 bits, 6533 decimal digits
+Test:    BPSW (strong Lucas test, Selfridge parameters)
+Engine:  gmp
+         modular reduction: shifts for 2^21701 - 1
+         Lucas parameters: P = 1, Q = 2, D = -7
+Stages:
+      841.60 us  prechecks - passed
+      187.72 ms  Miller-Rabin, base 2 - passed
+        0.80 us  perfect square check - passed
+      714.85 ms  Lucas test: strong + extra checks - passed
 
-Итог:    ВЕРОЯТНО ПРОСТОЕ (пройден BPSW; известных контрпримеров нет)
-Время:   903.46 мс
+Result:  PROBABLE PRIME (BPSW passed; no counterexamples are known)
+Time:    903.46 ms
 ```
 
-Справка по флагам: `primelib --help`, `primelib mr --help`, `primelib bpsw --help`.
+Flag reference: `primelib --help`, `primelib mr --help`, `primelib bpsw --help`.
 
 ---
 
-## Как задать число
+## Specifying the number
 
-Источник задаётся ровно одним флагом:
+Exactly one source flag is used:
 
-| Флаг | Что делает |
+| Flag | What it does |
 |---|---|
-| `-n, --number <EXPR>` | число или выражение прямо в командной строке |
-| `-f, --file <PATH>` | прочитать число или выражение из файла; `-f -` читает стандартный ввод |
+| `-n, --number <EXPR>` | the number or an expression on the command line |
+| `-f, --file <PATH>` | read a number or expression from a file; `-f -` reads standard input |
 
-**Формат выражений**
+**Expression format**
 
-| Запись | Пример | Значение |
+| Syntax | Example | Meaning |
 |---|---|---|
-| десятичное число | `1000000007`, `1_000_000_007` | `_` можно ставить для читаемости |
-| шестнадцатеричное | `0xFFFF_FFFF` | |
-| двоичное | `0b1011` | |
-| степень | `2^127`, `2**127` | правоассоциативна: `2^3^2 = 2^9` |
-| умножение, сложение, вычитание | `3*2^1000+1` | обычный приоритет операций |
-| скобки, унарный минус | `(2^64-1)*(2^32+1)` | |
+| decimal | `1000000007`, `1_000_000_007` | `_` may be used for readability |
+| hexadecimal | `0xFFFF_FFFF` | |
+| binary | `0b1011` | |
+| power | `2^127`, `2**127` | right-associative: `2^3^2 = 2^9` |
+| multiplication, addition, subtraction | `3*2^1000+1` | normal operator precedence |
+| parentheses, unary minus | `(2^64-1)*(2^32+1)` | |
 
-**Формат файла**
+**File format**
 
-- Строки, которые начинаются с `#`, считаются комментариями.
-- Если в файле только цифры и пробельные символы, они склеиваются в одно число. Так можно хранить длинное число, разбитое на строки.
-- Иначе содержимое разбирается как выражение.
+- Lines starting with `#` are comments.
+- If the file contains only digits and whitespace, they are joined into one number. That is how a long number split over several lines can be stored.
+- Otherwise the contents are parsed as an expression.
 
 ```
 # M_44497
 2^44497-1
 ```
 
-Число должно быть неотрицательным. Размер результата возведения в степень ограничен \(2^{33}\) битами (около 1 ГБ памяти).
+The number must be non-negative. The size of a power result is limited to 2^33 bits (about 1 GB of memory).
 
 ---
 
-## Общие флаги
+## Common flags
 
-Эти флаги есть у обеих команд.
+These flags exist for every subcommand unless noted otherwise.
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
-| `--trial-limit <N>` | `10000` | Пробное деление на все простые до `N`. `0` — отключить. Если делителей нет и \(n < (N+1)^2\), простота доказана сразу. Максимум — \(10^8\). |
-| `--reduction <MODE>` | `auto` | Как брать остаток по модулю \(n\). `auto`: сдвиги для \(2^k-1\) и \(2^k+1\) (от 256 бит), редукция `kb` для \(k\cdot2^n\pm1\) при \(n \ge 256\), иначе деление. `division`: всегда деление GMP. `barrett`: редукция Барретта. `kb`: редукция для \(k\cdot2^n\pm1\) (только когда \(k\) помещается в `u64`). |
-| `--powm <METHOD>` | `window` | Возведение в степень по модулю в Миллере–Рабине. `window`: своё, скользящим окном, работает с любым режимом `--reduction`. `gmp`: функция `mpz_powm` из GMP. |
-| `-j, --threads <N>` | `0` | Потоки для параллельной проверки оснований Миллера–Рабина. `0` — по числу ядер. Особым тестам (`ll`, `proth`, `llr`, `special`) флаг не нужен: итерации последовательные, при его указании печатается предупреждение. |
-| `--seed <N>` | от времени | Начальное значение генератора случайных оснований. Нужно, чтобы повторить запуск. Использованное значение печатается в отчёте. |
-| `--json` | — | Отчёт в формате JSON. |
-| `-q, --quiet` | — | Вывести одно слово: `prime`, `probable_prime` или `not_prime`. |
-| `--show-number` | — | Печатать число полностью. По умолчанию длинные числа сокращаются до первых и последних 20 цифр. |
+| `--trial-limit <N>` | `10000` | Trial division by every prime up to `N`. `0` disables it. If there are no divisors and n < (N+1)^2, primality is proved immediately. Maximum 10^8. |
+| `--reduction <MODE>` | `auto` | How to reduce modulo n. `auto`: shifts for 2^k-1 and 2^k+1 (from 256 bits), the `kb` reduction for k*2^n +/- 1 when n >= 256, division otherwise. `division`: always GMP division. `barrett`: Barrett reduction. `kb`: the k*2^n +/- 1 reduction (only when k fits in a u64). |
+| `--powm <METHOD>` | `window` | Modular exponentiation in Miller-Rabin. `window`: our own sliding-window code, works with any `--reduction` mode. `gmp`: the `mpz_powm` function of GMP. |
+| `-j, --threads <N>` | `0` | Threads for parallel Miller-Rabin bases. `0` means one thread per core. The special tests (`ll`, `proth`, `llr`, `special`) are sequential and print a warning if this flag is set. |
+| `--seed <N>` | from the clock | Seed for the random bases. Makes a run reproducible. The value used is printed in the report. |
+| `--json` | - | Report as JSON. |
+| `-q, --quiet` | - | Print a single word: `prime`, `probable_prime` or `not_prime`. |
+| `--show-number` | - | Print the number in full. Long numbers are shortened to the first and last 20 digits by default. |
+| `--no-progress` | - | Do not draw progress. |
 
 ---
 
-## Команда `mr` — Миллер–Рабин
+## The `mr` command
 
 ```
-primelib mr -n <EXPR> [флаги]
+primelib mr -n <EXPR> [flags]
 ```
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
-| `-r, --rounds <K>` | `20`, если основания не заданы иначе | Число случайных оснований из \([2, n-2]\). |
-| `-b, --bases <LIST>` | — | Явные основания через запятую: `--bases 2,3,5,7`. Каждое может быть выражением. |
-| `--prime-bases <K>` | `0` | Добавить первые `K` простых чисел (2, 3, 5, …) как основания. |
-| `--no-deterministic` | — | Не подставлять детерминированный набор для малых \(n\) (см. ниже). |
+| `-r, --rounds <K>` | `20` if bases are not given otherwise | Number of random bases from [2, n-2]. |
+| `-b, --bases <LIST>` | - | Explicit bases, comma separated: `--bases 2,3,5,7`. Each may be an expression. |
+| `--prime-bases <K>` | `0` | Add the first `K` primes (2, 3, 5, ...) as bases. |
+| `--no-deterministic` | - | Do not use the deterministic set for small n (see below). |
 
-**Как выбираются основания**
+**How bases are chosen**
 
-1. Если не задан ни один из флагов `--rounds`, `--bases`, `--prime-bases` и \(n < 3{,}3\cdot10^{24}\), берётся детерминированный набор. Ответ тогда строгий: «ПРОСТОЕ» или «НЕ ПРОСТОЕ».
-2. Иначе проверяются основания в таком порядке: явные, затем первые простые, затем случайные. Случайных столько, сколько задано в `--rounds`. Если флаг не задан, а других оснований нет, их 20.
+1. If none of `--rounds`, `--bases`, `--prime-bases` is given and n < 3.3*10^24, the deterministic set is used. The answer is then strict: PRIME or COMPOSITE.
+2. Otherwise the bases are checked in this order: explicit ones, then the suggested primes, then random ones. There are as many random bases as `--rounds` says. If the flag is not given and there are no other bases, there are 20.
 
-Примеры:
+Examples:
 
 ```
-primelib mr -n 3215031751 --bases 2,3,5,7 --trial-limit 0   # probable_prime: 3215031751 = 151·751·28351 обманывает эти 4 основания
-primelib mr -n 3215031751                                    # не простое: делится на 151 (пробное деление)
+primelib mr -n 3215031751 --bases 2,3,5,7 --trial-limit 0   # probable_prime: 3215031751 = 151*751*28351 fools these 4 bases
+primelib mr -n 3215031751                                    # composite: divisible by 151 (trial division)
 primelib mr -n "2^9941-1" --rounds 40 -j 8 --seed 42
 ```
 
-## Команда `bpsw` — Baillie–PSW
+## The `bpsw` command
 
 ```
-primelib bpsw -n <EXPR> [флаги]
+primelib bpsw -n <EXPR> [flags]
 ```
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
-| `--lucas <KIND>` | `strong` | Вид теста Лукаса: `standard`, `strong`, `extra-strong` (см. раздел о том, как это работает). |
-| `--params <METHOD>` | `selfridge` | Выбор параметров \(P, Q\) для `standard` и `strong`: `selfridge` или `selfridge-star`. Для `extra-strong` параметры всегда выбираются методом Бэйли. |
-| `--strengthen` | — | Две дополнительные дешёвые проверки после теста Лукаса: \(V_{n+1} \equiv 2Q\) и критерий Эйлера для \(Q\). |
-| `--mr-base <B>` | `2` | Основание Миллера–Рабина на первом этапе. |
-| `--extra-rounds <K>` | `0` | Ещё `K` раундов Миллера–Рабина со случайными основаниями в конце. |
+| `--lucas <KIND>` | `strong` | Kind of Lucas test: `standard`, `strong`, `extra-strong` (see "How it works"). |
+| `--params <METHOD>` | `selfridge` | Selection of P, Q for `standard` and `strong`: `selfridge` or `selfridge-star`. For `extra-strong` the parameters always come from Baillie's method. |
+| `--strengthen` | - | Two extra cheap checks after the Lucas test: V_{n+1} = 2Q and Euler's criterion for Q. |
+| `--mr-base <B>` | `2` | Miller-Rabin base of the first stage. |
+| `--extra-rounds <K>` | `0` | `K` more Miller-Rabin rounds with random bases at the end. |
 
-Классический BPSW 1980 года — это `--lucas strong --params selfridge`, то есть настройки по умолчанию. Вариант, близкий к рекомендациям Бэйли, Фьори и Вагстаффа 2021 года: `--params selfridge-star --strengthen`.
+The classic 1980 BPSW is `--lucas strong --params selfridge`, i.e. the defaults. A variant close to the 2021 recommendations of Baillie, Fiori and Wagstaff is `--params selfridge-star --strengthen`.
 
 ---
 
-## Особые тесты: `ll`, `proth`, `llr`, `special`
+## Special tests
 
-Эти команды работают с числами специального вида и дают **строгое доказательство** простоты, а не вероятностную оценку. Все они идут длинной последовательностью одинаковых шагов «возвести в квадрат, вычесть малую константу, взять остаток», поэтому у них есть общий набор флагов и сменный движок арифметики.
+These commands work on numbers of a special form and give a **strict proof** of primality instead of a probabilistic answer. They all consist of a long sequence of identical steps (square, subtract a small constant, reduce), so they share a flag set and a swappable arithmetic engine.
 
-### `lucas-lehmer` (`ll`) — числа Мерсенна
+### `lucas-lehmer` (`ll`): Mersenne numbers
 
 ```
 primelib lucas-lehmer --exponent 127
@@ -227,65 +230,78 @@ primelib lucas-lehmer -n "2^127-1"
 primelib ll -f mersenne.txt --checkpoint m127.ckpt
 ```
 
-Число задаётся либо как \(N = 2^p - 1\) через `-n`/`-f`, либо прямо показателем: `--exponent 127`.
+The number is given either as N = 2^p - 1 through `-n`/`-f`, or directly as the exponent: `--exponent 127`.
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
-| `--exponent <P>` | — | Показатель \(p\); альтернатива `-n`/`-f`. |
-| `--factor-limit <J>` | `100000` | Предел перебора \(j\) в делителях \(q = 2jp+1\). `0` — отключить просеивание. |
+| `--exponent <P>` | - | The exponent p; an alternative to `-n`/`-f`. |
+| `--factor-limit <J>` | `100000` | Bound on j when searching divisors q = 2*j*p + 1. `0` disables the sieve. |
 
-### `proth` — числа Прота
+### `proth`: Proth numbers
 
 ```
 primelib proth -n "9*2^81+1"
 ```
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
-| `--max-bases <K>` | `50` | Сколько оснований \(a\) перебрать, если \(a^{(N-1)/2} \equiv 1 \pmod N\). |
+| `--max-bases <K>` | `50` | How many bases a to try when a^((N-1)/2) = 1 (mod N). |
 
-### `llr` — числа Ризеля
+### `llr`: Riesel numbers
 
 ```
 primelib llr -n "3*2^55-1"
 ```
 
-При \(k = 1\) (\(N = 2^n - 1\)) команда сама переходит на тест Люка–Лемера, потому что он проще и быстрее. Остальные флаги — общие для трёх тестов, ниже.
+For k = 1 (N = 2^n - 1) the command switches to the Lucas-Lehmer test, which is simpler and faster. The other flags are shared by the three tests, see below.
 
-### `special` — определить вид и запустить тест
+### `special`: detect the form and run a test
 
 ```
 primelib special -n "2^4423-1"
 primelib special -f candidate.txt
 ```
 
-`special` раскладывает число и выбирает тест:
+`special` decomposes the number and picks a test:
 
-- \(N + 1\) — степень двойки → Люка–Лемера;
-- \(N - 1 = k\cdot 2^m\), \(k\) нечётное и \(k < 2^m\) → Прота;
-- \(N + 1 = k\cdot 2^m\), \(k\) нечётное и \(k < 2^m\) → LLR.
+- N + 1 is a power of two: Lucas-Lehmer;
+- N - 1 = k*2^m with odd k and k < 2^m: Proth;
+- N + 1 = k*2^m with odd k and k < 2^m: LLR.
 
-Если вид не найден, печатается понятная ошибка и код возврата `2`. Для чисел вне области \(k < 2^m\) подкоманды `proth` и `llr` всё равно работают, но отвечают `probable_prime`, а не `prime`.
+If no form is found, a clear error is printed and the exit code is `2`. Outside the range k < 2^m the `proth` and `llr` subcommands still work, but answer `probable_prime` instead of `prime`.
 
-### Общие флаги особых тестов
+### Flags of the special tests
 
-| Флаг | По умолчанию | Описание |
+| Flag | Default | Description |
 |---|---|---|
-| `--engine <NAME>` | `gmp` | Движок арифметики: `gmp`, `gwnum`, `gpu`. Сейчас работает только `gmp`; остальные — заготовки под cargo-фичи (см. [движки](#сменные-движки)). Если движок не собран, печатается ошибка и код `2`. |
-| `--batch <N>` | `1000` | Сколько итераций выполнять между печатью прогресса и записью контрольной точки. |
-| `--no-progress` | — | Не печатать прогресс. |
-| `--checkpoint <FILE>` | — | Файл контрольной точки. Если он есть и параметры совпадают, тест продолжается с сохранённого места. |
-| `--checkpoint-every <S>` | `300` | Период записи контрольной точки в секундах. `0` — после каждой пачки (удобно для тестов). |
+| `--engine <NAME>` | `gmp` | Arithmetic engine: `gmp`, `gwnum`, `gpu`. Only `gmp` works today; the others are stubs behind cargo features (see [Swappable engines](#swappable-engines)). If the engine is not built, an error is printed and the exit code is `2`. |
+| `--batch <N>` | `1000` | Iterations per batch; progress and checkpoints are updated between batches. |
+| `--checkpoint <FILE>` | - | Checkpoint file. If it exists and the parameters match, the test continues from the saved point. |
+| `--checkpoint-every <S>` | `300` | Checkpoint write period in seconds. `0` writes after every batch (handy for tests). |
 
-Остальные общие флаги (`--trial-limit`, `--reduction`, `--json`, `-q`, `--show-number`, `--powm`) работают так же, как у `mr` и `bpsw`. Флаг `-j/--threads` для этих тестов не используется: итерации последовательные, поэтому при его явном указании печатается предупреждение.
+The remaining common flags (`--trial-limit`, `--reduction`, `--json`, `-q`, `--show-number`, `--powm`) work exactly as for `mr` and `bpsw`. `-j/--threads` is not used: the iterations are sequential, so setting it prints a warning.
 
-Прогресс печатается в stderr не чаще раза в секунду и только для прогонов длиннее 10 000 итераций:
+### Progress
+
+Every test reports progress. On a terminal this is a live bar on stderr:
 
 ```
-Люка–Лемер, p = 44497: итерация 15000 / 44495 (33.7%), прошло 1 с, ETA 2 с
+Lucas-Lehmer, p = 44497 [==============>              ] 15000/44495  33% 01:04 ETA 02:08
+BPSW [=====>                       ] 2/5 00:00 ETA 00:00 Miller-Rabin, base 2
 ```
 
-Контрольная точка — обычный текстовый файл с контрольной суммой; запись атомарная (временный файл и переименование):
+`ll` and `llr` use an iteration bar (for example `LLR, k = 3, n = 55000 [====>   ] 12000/54998`), `proth` counts its three stages and then its squarings, and `mr`/`bpsw` show one segment per stage. Bars appear only for runs of at least 1000 steps, and are suppressed by `--no-progress`, `-q` and `--json`.
+
+When stderr is redirected (a log file, a pipe), live redrawing is impossible, so long runs print a plain progress line at most once a second plus a final summary:
+
+```
+LLR, k = 5, n = 30000: 29000/29998 (96.7%), elapsed 1s, ETA 0s
+LLR, k = 5, n = 30000: 29998 steps of u = u^2 - 2 (29998/29998, 1s)
+```
+
+### Checkpoints
+
+A checkpoint is a plain text file with a checksum; it is written atomically (temporary file, then rename):
 
 ```
 primelib-checkpoint 1
@@ -293,174 +309,174 @@ form lucas-lehmer
 params p=23209
 iteration 7680
 total 23207
-state 1234…5678
+state 1234...5678
 checksum 3f1a9c02d4b8e771
 ```
 
 ---
 
-## Вывод и коды возврата
+## Output and exit codes
 
-Итоговых ответов три:
+There are three answers:
 
-| Ответ | Токен `--quiet` | Когда |
+| Answer | `--quiet` token | When |
 |---|---|---|
-| ПРОСТОЕ | `prime` | Простота доказана: малое простое число; пробное деление дошло до \(\sqrt n\); детерминированный набор оснований; BPSW для \(n < 2^{64}\); тесты Люка–Лемера, Прота и LLR в своей области. |
-| ВЕРОЯТНО ПРОСТОЕ | `probable_prime` | Все тесты пройдены, но строгого доказательства нет. |
-| НЕ ПРОСТОЕ | `not_prime` | Найден делитель или свидетель составности. Сюда же попадают 0 и 1. |
+| PRIME | `prime` | Primality is proved: a small prime; trial division reached the square root; the deterministic base set; BPSW for n < 2^64; the Lucas-Lehmer, Proth and LLR tests inside their range. |
+| PROBABLE PRIME | `probable_prime` | All tests passed, but there is no strict proof. |
+| COMPOSITE | `not_prime` | A divisor or a witness of compositeness was found. 0 and 1 land here too. |
 
-Коды возврата: `0` — простое или вероятно простое, `1` — не простое, `2` — ошибка ввода или движка. Это удобно в скриптах:
-
-```
-primelib bpsw -q -f candidate.txt && echo "кандидат прошёл"
-```
-
-`--json` выдаёт объект с полями `test`, `form` (вид числа, только у особых тестов), `engine`, `bits`, `number` (если число короткое или задан `--show-number`), `params` (параметры теста: \(p\), найденное \(a\), \(P\) и \(u_0\)), `verdict {kind, reason}`, `stages [{name, millis, result}]`, `notes` и `total_ms`.
-
-В текстовом отчёте особых тестов есть строки `Вид:` и `Движок:` и параметры теста, например:
+Exit codes: `0` prime or probable prime, `1` composite, `2` invalid input or engine error. Useful in scripts:
 
 ```
-Вид:     riesel
-Тест:    Тест LLR, 5·2^214 − 1
-Движок:  gmp
+primelib bpsw -q -f candidate.txt && echo "candidate passed"
+```
+
+`--json` prints an object with the fields `test`, `form` (the number form, special tests only), `engine`, `bits`, `number` (when the number is short or `--show-number` is given), `params` (test parameters: p, the base a that was found, P and u0), `verdict {kind, reason}`, `stages [{name, millis, result}]`, `notes` and `total_ms`.
+
+The text report of the special tests has `Form:` and `Engine:` lines and the test parameters, for example:
+
+```
+Form:    riesel
+Test:    LLR test, 5*2^214 - 1
+Engine:  gmp
          k = 5
          n = 214
          P = 4
-         u0 = 12345678…87654321
+         u0 = 12345678...87654321
 ```
 
 ---
 
-## Как это работает
+## How it works
 
-### Пробное деление
+### Trial division
 
-Сначала \(n\) проверяется на делимость на все простые до `--trial-limit`. Список простых строит решето Эратосфена.
+First n is checked for divisibility by every prime up to `--trial-limit`. The prime list comes from a sieve of Eratosthenes.
 
-Делить огромное \(n\) на каждое простое по отдельности дорого: каждое деление — проход по всему числу. Поэтому простые собираются в группы так, чтобы их произведение \(m = p_1 p_2 \cdots\) помещалось в 32 бита. Для группы считается один остаток \(r = n \bmod m\), а дальше проверяется \(r \bmod p_i\) на обычных 32-битных числах. Например, первая группа \(3\cdot5\cdot7\cdots23 = 111\,546\,435\) заменяет восемь проходов по числу одним.
+Dividing a huge n by every prime separately is expensive: every division is a pass over the whole number. So the primes are grouped so that their product m = p1*p2*... fits in 32 bits. One remainder r = n mod m is computed per group, and then r mod p_i is checked on ordinary 32-bit numbers. For example the first group 3*5*7*...*23 = 111546435 replaces eight passes over the number with one.
 
-### Миллер–Рабин
+### Miller-Rabin
 
-Это проверка следствия малой теоремы Ферма. Для нечётного \(n\) записываем \(n - 1 = 2^s \cdot d\), где \(d\) нечётно. Если \(n\) простое, то для любого основания \(a\) в последовательности
+This checks a consequence of Fermat's little theorem. For odd n write n - 1 = 2^s * d with d odd. If n is prime, then for any base a the sequence
 
-\[
-a^d,\; a^{2d},\; a^{4d},\; \dots,\; a^{2^{s-1}d} \pmod n
-\]
+```
+a^d, a^(2d), a^(4d), ..., a^(2^(s-1) d)   (mod n)
+```
 
-либо первый член равен 1, либо где-то встречается \(n-1\), то есть \(-1\). Причина в том, что по простому модулю у уравнения \(x^2 = 1\) только два корня: \(\pm1\). Если условие нарушено, \(a\) называют **свидетелем составности**: это строгое доказательство, что \(n\) составное.
+either starts with 1, or reaches n - 1 (that is, -1) somewhere. The reason is that modulo a prime the equation x^2 = 1 has only two roots: +1 and -1. If the condition fails, a is called a **witness of compositeness**: it is a strict proof that n is composite.
 
-Составное \(n\) проходит проверку не более чем для четверти оснований. Поэтому \(k\) случайных оснований ошибаются с вероятностью не больше \(4^{-k}\). На практике ошибка гораздо меньше.
+A composite n passes the test for no more than a quarter of all bases. So k random bases are wrong with probability at most 4^-k. In practice the error is far smaller.
 
-**Детерминированный набор.** Наименьшее составное число, которое проходит проверку по всем первым 12 простым основаниям (2…37), равно \(\psi_{12} = 318\,665\,857\,834\,031\,151\,167\,461\). Для первых 13 простых (2…41) это \(\psi_{13} = 3\,317\,044\,064\,679\,887\,385\,961\,981\) (Sorenson, Webster, 2015). Значит, для \(n < \psi_{12}\), в том числе для всех 64-битных чисел, 12 оснований дают строгий ответ, а для \(n < \psi_{13}\) — 13 оснований.
+**Deterministic set.** The smallest composite that passes the test for all of the first 12 prime bases (2...37) is psi12 = 318665857834031151167461. For the first 13 primes (2...41) it is psi13 = 3317044064679887385961981 (Sorenson, Webster, 2015). Hence for n < psi12, including every 64-bit number, 12 bases give a strict answer, and for n < psi13, 13 bases do.
 
-**Параллельность.** Раунды с разными основаниями независимы, поэтому они распределяются по потокам через библиотеку rayon. Как только один поток находит свидетеля, остальные прекращают работу.
+**Parallelism.** Rounds with different bases are independent, so they are spread over threads with the rayon library. As soon as one thread finds a witness, the others stop.
 
-### Последовательности Лукаса
+### Lucas sequences
 
-Это аналог степеней \(a^k\), но для чисел вида \(\alpha^k\), где \(\alpha\) — корень квадратного уравнения \(x^2 - Px + Q = 0\). Пусть \(\alpha, \beta\) — его корни, а \(D = P^2 - 4Q\) — дискриминант. Тогда
+These are the analogue of powers a^k, but for numbers alpha^k where alpha is a root of the quadratic x^2 - P*x + Q = 0. Let alpha and beta be the roots and D = P^2 - 4Q the discriminant. Then
 
-\[
-U_k = \frac{\alpha^k - \beta^k}{\alpha - \beta}, \qquad V_k = \alpha^k + \beta^k .
-\]
+```
+U_k = (alpha^k - beta^k) / (alpha - beta),    V_k = alpha^k + beta^k.
+```
 
-Обе последовательности целочисленные. Если \(n\) простое и символ Якоби \((D/n) = -1\), то \(U_{n+1} \equiv 0 \pmod n\). Это аналог теоремы Ферма, но для \(n+1\) вместо \(n-1\).
+Both sequences are integers. If n is prime and the Jacobi symbol (D/n) = -1, then U_{n+1} = 0 (mod n). This is the analogue of Fermat's theorem, but for n+1 instead of n-1.
 
-**Символ Якоби** \((D/n)\) равен \(\pm1\) или 0. Для простого \(n\) он показывает, является ли \(D\) квадратом по модулю \(n\). Значение \(-1\) означает «не квадрат», и тогда корни \(\alpha, \beta\) лежат не в остатках по модулю \(n\), а в их квадратичном расширении. Символ вычисляется без разложения на множители: через квадратичный закон взаимности, примерно как алгоритм Евклида (`src/arith/jacobi.rs`).
+**The Jacobi symbol** (D/n) is +1, -1 or 0. For prime n it tells whether D is a square modulo n. A value of -1 means "not a square", and then the roots alpha and beta live not in the residues modulo n but in their quadratic extension. The symbol is computed without factoring, through quadratic reciprocity, roughly like Euclid's algorithm (`src/arith/jacobi.rs`).
 
-**Как считаются \(V_k\).** В программе вычисляется только \(V\), по «лестнице» удвоений, сверху вниз по битам \(k\):
+**How V_k is computed.** The program computes only V, by a doubling ladder, top down over the bits of k:
 
-\[
-V_{2k} = V_k^2 - 2Q^k, \qquad V_{2k+1} = V_k V_{k+1} - P Q^k .
-\]
+```
+V_{2k} = V_k^2 - 2 Q^k,     V_{2k+1} = V_k V_{k+1} - P Q^k.
+```
 
-\(U\) отдельно не вычисляется, потому что выполняется тождество
+U is not computed because of the identity
 
-\[
-D \cdot U_k = 2V_{k+1} - P V_k .
-\]
+```
+D * U_k = 2 V_{k+1} - P V_k.
+```
 
-Число \(D\) обратимо по модулю \(n\), так как \((D/n) = -1\). Поэтому \(U_k \equiv 0\) равносильно \(2V_{k+1} \equiv P V_k\). На каждый бит уходит 2 умножения больших чисел, и ещё одно, если \(Q \ne 1\) (нужно вести \(Q^k\)).
+D is invertible modulo n since (D/n) = -1, so U_k = 0 is equivalent to 2 V_{k+1} = P V_k. Each bit costs two multiplications of large numbers, plus one more when Q != 1 (Q^k has to be carried along).
 
-**Три вида теста.** Пусть \(n + 1 = 2^s \cdot d\), \(d\) нечётно.
+**Three kinds of test.** Let n + 1 = 2^s * d with d odd.
 
-| `--lucas` | Условие «прошёл» |
+| `--lucas` | Condition for "passed" |
 |---|---|
-| `standard` | \(U_{n+1} \equiv 0\) |
-| `strong` | \(U_d \equiv 0\) или \(V_{d\cdot2^r} \equiv 0\) для некоторого \(0 \le r < s\) |
-| `extra-strong` | \(Q = 1\) и (\(U_d \equiv 0\) и \(V_d \equiv \pm2\)) или \(V_{d\cdot2^r} \equiv 0\) для некоторого \(0 \le r < s-1\) |
+| `standard` | U_{n+1} = 0 |
+| `strong` | U_d = 0, or V_{d*2^r} = 0 for some 0 <= r < s |
+| `extra-strong` | Q = 1 and (U_d = 0 and V_d = +/-2), or V_{d*2^r} = 0 for some 0 <= r < s-1 |
 
-Сильный тест устроен так же, как Миллер–Рабин, только для \(n+1\). Экстра-сильный ещё строже и работает быстрее, потому что при \(Q = 1\) не нужно вести \(Q^k\).
+The strong test is built like Miller-Rabin, but for n+1. The extra-strong one is stricter and faster, because with Q = 1 there is no Q^k to carry.
 
-**Выбор параметров.**
+**Parameter selection.**
 
-- `selfridge` (метод A Селфриджа): перебираем \(D = 5, -7, 9, -11, \dots\), пока не получим \((D/n) = -1\); затем \(P = 1\), \(Q = (1-D)/4\).
-- `selfridge-star` (метод A\*): то же, но если вышло \(Q = -1\), берём \(P = Q = 5\). Это советуют Бэйли, Фьори и Вагстафф: при \(Q = -1\) теряется проверка из `--strengthen`.
-- Для `extra-strong` (метод Бэйли): \(Q = 1\), \(P = 3, 4, 5, \dots\), \(D = P^2 - 4\).
+- `selfridge` (Selfridge's method A): try D = 5, -7, 9, -11, ... until (D/n) = -1; then P = 1, Q = (1 - D)/4.
+- `selfridge-star` (method A*): the same, but if Q = -1 take P = Q = 5. Baillie, Fiori and Wagstaff recommend this: with Q = -1 the `--strengthen` check is lost.
+- `extra-strong` (Baillie's method): Q = 1, P = 3, 4, 5, ..., D = P^2 - 4.
 
-Если \((D/n) = 0\), то у \(D\) и \(n\) есть общий делитель, и \(n\) составное. Если \(n\) — полный квадрат, подходящего \(D\) нет вообще, поэтому перед тестом Лукаса стоит отдельная проверка на квадрат.
+If (D/n) = 0 then D and n share a divisor, so n is composite. If n is a perfect square, no suitable D exists at all, hence the separate square check before the Lucas test.
 
-**`--strengthen`.** Для простого \(n\) выполняются ещё два условия:
+**`--strengthen`.** For prime n two more conditions hold:
 
-- \(V_{n+1} \equiv 2Q \pmod n\);
-- \(Q^{(n+1)/2} \equiv Q \cdot (Q/n) \pmod n\) — критерий Эйлера для \(Q\).
+- V_{n+1} = 2Q (mod n);
+- Q^((n+1)/2) = Q * (Q/n) (mod n), Euler's criterion for Q.
 
-Оба значения получаются почти бесплатно: это одно лишнее удвоение в конце цепочки сильного теста.
+Both values come almost for free: it is one extra doubling at the end of the strong test chain.
 
-### Baillie–PSW
+### Baillie-PSW
 
-Схема такая: пробное деление → Миллер–Рабин по основанию 2 → проверка на полный квадрат → сильный тест Лукаса. Идея в том, что псевдопростые для Миллера–Рабина и для Лукаса устроены по-разному, и одновременно обмануть оба теста никто не сумел. Для всех \(n < 2^{64}\) это проверено полным перебором, поэтому там ответ BPSW строгий. Для больших \(n\) контрпримеры неизвестны, но и не доказано, что их нет. Поэтому ответ — «ВЕРОЯТНО ПРОСТОЕ».
+The scheme is: trial division -> Miller-Rabin to base 2 -> perfect square check -> strong Lucas test. The idea is that Miller-Rabin pseudoprimes and Lucas pseudoprimes are structured differently, and nobody has managed to fool both at once. For every n < 2^64 this has been checked by exhaustive search, so there the BPSW answer is strict. For larger n no counterexamples are known, but it is not proven that there are none either. Hence the answer is PROBABLE PRIME.
 
-### Тест Люка–Лемера
+### Lucas-Lehmer test
 
-Для чисел Мерсенна \(N = 2^p - 1\) существует детерминированный тест. Положим \(s_0 = 4\) и \(s_{i+1} = s_i^2 - 2\). Тогда
+For Mersenne numbers N = 2^p - 1 there is a deterministic test. Let s0 = 4 and s_{i+1} = s_i^2 - 2. Then
 
-\[
-N = 2^p - 1 \text{ простое} \iff s_{p-2} \equiv 0 \pmod N .
-\]
+```
+N = 2^p - 1 is prime  <=>  s_{p-2} = 0 (mod N).
+```
 
-Условие \(p\) простое проверяется до начала цикла (готовым детерминированным Миллером–Рабином для `u64`): если \(p = ab\), то \(2^a - 1\) делит \(2^p - 1\), так что составное \(p\) сразу даёт составное \(N\). Отдельно разбирается \(p = 2\): \(M_2 = 3\).
+The primality of p is checked before the loop starts (with a deterministic Miller-Rabin for u64): if p = a*b, then 2^a - 1 divides 2^p - 1, so a composite p immediately makes N composite. The case p = 2 (M2 = 3) is handled separately.
 
-Перед циклом стоит просеивание делителей. Любой простой делитель \(q\) числа \(2^p - 1\) имеет вид \(q = 2jp + 1\) и \(q \equiv \pm 1 \pmod 8\). Перебираются \(j\) до `--factor-limit`, каждое \(q\) проверяется малым тестом на простоту, а делимость — как \(2^p \equiv 1 \pmod q\) на 128-битных числах, без деления всего \(N\). Найденный делитель даёт строгое «НЕ ПРОСТОЕ» задолго до конца цикла.
+Before the loop there is a divisor sieve. Any prime divisor q of 2^p - 1 has the form q = 2*j*p + 1 with q = +/-1 (mod 8). The values of j are tried up to `--factor-limit`, each q is checked with a small primality test, and divisibility is checked as 2^p = 1 (mod q) on 128-bit numbers, without dividing the long N. A divisor found this way gives a strict COMPOSITE long before the loop would end.
 
-Вычитание 2 не должно уходить в отрицательные числа: \(s^2 - 2 < 0\) только при \(s \in \{0, 1\}\), и редукция возвращает \(N - 2\) и \(N - 1\).
+The subtraction of 2 must not go negative: s^2 - 2 < 0 only for s in {0, 1}, and the reduction returns N - 2 and N - 1.
 
-### Тест Прота
+### Proth test
 
-Для \(N = k\cdot 2^n + 1\) с нечётным \(k < 2^n\) теорема Прота утверждает:
+For N = k*2^n + 1 with odd k < 2^n, Proth's theorem states:
 
-\[
-\exists a:\; a^{(N-1)/2} \equiv -1 \pmod N \quad\Longrightarrow\quad N \text{ простое}.
-\]
+```
+if a^((N-1)/2) = -1 (mod N) for some a, then N is prime.
+```
 
-Обратное неверно, но для простого \(N\) подходящее \(a\) всегда находится быстро среди \(3, 5, 7, \dots\): нужно, чтобы символ Якоби \((a/N)\) был равен \(-1\). Если \((a/N) = 0\), то \(a\) делит \(N\) — сразу «НЕ ПРОСТОЕ».
+The converse does not hold, but for prime N a suitable a is found quickly among 3, 5, 7, ...: it has to have Jacobi symbol (a/N) = -1. If (a/N) = 0, then a divides N and the answer is COMPOSITE at once.
 
-Показатель равен \(k\cdot 2^{n-1}\): сначала \(a^k\) считается скользящим окном, затем \(n-1\) возведений в квадрат идут пачками. Если получилось \(r \equiv -1\), простота доказана. Если \(r \notin \{1, -1\}\), нарушен критерий Эйлера — \(N\) составное. Если \(r \equiv 1\), основание неинформативно, берётся следующее \(a\) (до `--max-bases`).
+The exponent is k*2^(n-1): first a^k is computed by sliding window, then n-1 squarings run in batches. If the result is r = -1, primality is proved. If r is neither 1 nor -1, Euler's criterion is violated and N is composite. If r = 1, the base is uninformative, and the next a is taken (up to `--max-bases`).
 
-Вне области \(k < 2^n\) значение \(r \equiv -1\) даёт только критерий Эйлера, поэтому ответ понижается до «ВЕРОЯТНО ПРОСТОЕ», и это явно написано в причине.
+Outside the range k < 2^n a value r = -1 gives only Euler's criterion, so the answer is downgraded to PROBABLE PRIME, and the reason says so explicitly.
 
-### Тест LLR
+### LLR test
 
-Для \(N = k\cdot 2^n - 1\) с нечётным \(k < 2^n\) работает аналог теста Люка–Лемера. Выбирается стартовое значение \(u_0 = V_k(P, 1) \bmod N\), где \(V\) — последовательность Люка с \(Q = 1\). Затем \(n - 2\) раза выполняется \(u = u^2 - 2\), и
+For N = k*2^n - 1 with odd k < 2^n, an analogue of the Lucas-Lehmer test works. A start value u0 = V_k(P, 1) mod N is chosen, where V is the Lucas sequence with Q = 1. Then u = u^2 - 2 is repeated n - 2 times, and
 
-\[
-N \text{ простое} \iff u_{n-2} \equiv 0 \pmod N .
-\]
+```
+N is prime  <=>  u_{n-2} = 0 (mod N).
+```
 
-Стартовое значение подбирается по \(P\): нужно, чтобы \(((P-2)/N) = +1\) и \(((P+2)/N) = -1\). Тогда \((D/N) = -1\) для \(D = P^2 - 4\), а это ровно условие применимости теоремы. Если для какого-то \(P\) символ равен нулю, у \(N\) и \(P \pm 2\) есть общий делитель — «НЕ ПРОСТОЕ».
+The start value is chosen by P: it requires ((P-2)/N) = +1 and ((P+2)/N) = -1. Then (D/N) = -1 for D = P^2 - 4, which is exactly the applicability condition of the theorem. If the symbol is zero for some P, then N and P +/- 2 share a divisor: COMPOSITE.
 
-\(V_k(P, 1)\) считается лестницей удвоений по битам \(k\), с парой \((V_m, V_{m+1})\):
+V_k(P, 1) is computed by a doubling ladder over the bits of k, with the pair (V_m, V_{m+1}):
 
-\[
-V_{2m} = V_m^2 - 2, \qquad V_{2m+1} = V_m V_{m+1} - P .
-\]
+```
+V_{2m} = V_m^2 - 2,     V_{2m+1} = V_m V_{m+1} - P.
+```
 
-На каждый бит уходит два умножения. Лестница написана поверх движка (`square_sub` и `mul_sub`), поэтому её можно ускорить сменой движка, не меняя алгоритма. Если \(k\) не кратно 3, обычно годится \(P = 4\); этот быстрый путь включается только после проверки, что ответ совпадает с универсальным подбором на всех тестовых числах.
+Each bit costs two multiplications. The ladder is written on top of the engine (`square_sub` and `mul_sub`), so it can be sped up by swapping the engine without changing the algorithm. When k is not divisible by 3, P = 4 usually works; this fast path is enabled only after tests confirm that its answer matches the universal search on every test number.
 
-Если \(k = 1\), вызывается тест Люка–Лемера: он стартует с константы 4 и не тратит время на подбор \(P\).
+If k = 1, the Lucas-Lehmer test is called: it starts from the constant 4 and does not spend time searching for P.
 
-### Сменные движки
+### Swappable engines
 
-Все три особых теста — это длинная лента одинаковых шагов «возвести в квадрат, вычесть константу, взять остаток». Именно этот шаг ускоряют специализированные библиотеки (gwnum на FFT с плавающей точкой, GPU), поэтому тесты не держат `rug::Integer` в цикле, а работают через трейт `ModEngine` (`src/engine/mod.rs`):
+All three special tests are a long ribbon of identical steps: square, subtract a constant, reduce. That step is what specialized libraries speed up (gwnum with a floating-point FFT, a GPU), so the tests never keep `rug::Integer` in the loop; they work through the `ModEngine` trait (`src/engine/mod.rs`):
 
 ```rust
 pub trait ModEngine {
@@ -474,141 +490,144 @@ pub trait ModEngine {
 }
 ```
 
-Ключевой метод — пакетный `square_sub_many`: GPU-движку нужно выполнять много итераций, не возвращая состояние на процессор после каждой, потому что пересылка между картой и процессором и есть узкое место. Основной цикл вызывает его пачками по `--batch` (по умолчанию 1000), а между пачками печатает прогресс и пишет контрольную точку.
+The key method is the batched `square_sub_many`: a GPU engine must run many iterations without returning the state to the CPU after each one, because host/device transfer is the bottleneck. The main loop calls it in batches of `--batch` (1000 by default), and between batches it updates progress and writes checkpoints.
 
-Сейчас реализован один движок — `GmpEngine` поверх `ModRing` со всеми режимами редукции. Ошибки движка типизированы (`EngineError`): нехватка памяти, недоступное устройство, превышение ошибки округления (для дробного FFT), — и тест поднимает такую ошибку наверх, не выдавая вердикт. Модули `src/engine/gwnum.rs` и `src/engine/gpu.rs` — заготовки под cargo-фичи `gwnum` и `gpu` (по умолчанию выключены) с подробным описанием того, что в них должно быть; без этих фич проект собирается как раньше.
+Only one engine exists today: `GmpEngine` on top of `ModRing` with all reduction modes. Engine errors are typed (`EngineError`): out of memory, device unavailable, round-off error exceeded (for a floating-point FFT). The test propagates such an error instead of producing a verdict. The modules `src/engine/gwnum.rs` and `src/engine/gpu.rs` are stubs behind the cargo features `gwnum` and `gpu` (off by default), with a detailed description of what they should contain; without these features the project builds as before.
 
-### Арифметика по модулю
+### Modular arithmetic
 
-Вся работа по модулю \(n\) идёт через `ModRing` (`src/arith/ring.rs`). Он умеет умножать, возводить в квадрат, сокращать и возводить в степень.
+All work modulo n goes through `ModRing` (`src/arith/ring.rs`). It can multiply, square, reduce and raise to a power.
 
-**Сдвиги для \(2^k - 1\) и \(2^k + 1\)** (`--reduction auto`). Это та же идея, на которой построены gwnum и Prime95, но без их FFT. Раз \(2^k \equiv 1 \pmod{2^k - 1}\), то для \(x = hi \cdot 2^k + lo\):
+**Shifts for 2^k - 1 and 2^k + 1** (`--reduction auto`). This is the same idea that gwnum and Prime95 are built on, but without their FFT. Since 2^k = 1 (mod 2^k - 1), for x = hi * 2^k + lo:
 
-\[
-x \equiv hi + lo \pmod{2^k - 1}.
-\]
+```
+x = hi + lo  (mod 2^k - 1).
+```
 
-Для \(2^k + 1\) соответственно \(x \equiv lo - hi\). Деление заменяется сдвигом и сложением. На числах Мерсенна это ускоряет тест примерно в 3 раза.
+For 2^k + 1 it is x = lo - hi. Division is replaced by a shift and an addition. On Mersenne numbers this makes the test about 3 times faster.
 
-**Редукция для \(k\cdot 2^n \pm 1\)** (`--reduction kb`, а также `auto` для Прота и Ризеля при \(n \ge 256\)). Пусть \(x < N^2\) и \(x = hi\cdot 2^n + lo\). Разделим \(hi\) на \(k\) с остатком: \(hi = qk + r\) — это одно деление длинного числа на одно слово. Тогда
+**Reduction for k*2^n +/- 1** (`--reduction kb`, and `auto` for Proth and Riesel when n >= 256). Let x < N^2 and x = hi*2^n + lo. Divide hi by k with remainder: hi = q*k + r, one division of a long number by a single word. Then
 
-\[
-hi\cdot 2^n = q\,(k\cdot 2^n) + r\cdot 2^n \equiv r\cdot 2^n \mp q \pmod N,
-\]
+```
+hi*2^n = q*(k*2^n) + r*2^n = r*2^n -/+ q  (mod N),
+```
 
-потому что \(k\cdot 2^n \equiv -1\) для Прота и \(\equiv +1\) для Ризеля. Получается
+because k*2^n = -1 for Proth and = +1 for Riesel. That gives
 
-\[
-x \equiv lo + r\cdot 2^n \mp q \pmod N .
-\]
+```
+x = lo + r*2^n -/+ q  (mod N).
+```
 
-Значение сразу становится короче примерно вдвое; проход повторяется, пока не станет меньше \(2N\), после чего хватает одного-двух вычитаний \(N\). Если за несколько проходов не сошлось (например, \(x \ge N^2\)), редукция откатывается на обычное деление. Для Мерсенна остаётся редукция сдвигами — это случай \(k = 1\).
+The value immediately becomes about twice as short; the pass repeats until it is below 2N, after which one or two subtractions of N are enough. If it does not converge within a few passes (for example when x >= N^2), the reduction falls back to ordinary division. Mersenne numbers keep the shift reduction; that is the case k = 1.
 
-**Деление** (`division`) — остаток от деления средствами GMP. Для больших чисел GMP сам делит через умножение, используя приближённое обратное.
+**Division** (`division`): the remainder computed by GMP. For large numbers GMP divides through multiplication using an approximate inverse.
 
-**Барретт** (`barrett`). Один раз вычисляется \(\mu = \lfloor 2^{2k}/n \rfloor\). Затем частное приближается как \(q = ((x \gg (k-1)) \cdot \mu) \gg (k+1)\), а остаток равен \(x - qn\) с не более чем двумя поправками. В замерах этот способ шёл вровень с делением GMP, поэтому по умолчанию не включён.
+**Barrett** (`barrett`). The value mu = floor(2^(2k)/n) is computed once. Then the quotient is approximated as q = ((x >> (k-1)) * mu) >> (k+1), and the remainder is x - q*n with at most two corrections. In the measurements this ran level with GMP division, so it is not the default.
 
-**Скользящее окно** (`--powm window`). Предвычисляются нечётные степени \(a, a^3, \dots, a^{2^w-1}\). Затем показатель просматривается окнами до \(w\) бит (\(w\) до 6 в зависимости от длины показателя). Это примерно \(\log_2 e\) возведений в квадрат и около \(\log_2 e / (w+1)\) умножений вместо \(\log_2 e / 2\) у обычного двоичного метода.
+**Sliding window** (`--powm window`). The odd powers a, a^3, ..., a^(2^w - 1) are precomputed. Then the exponent is scanned in windows of up to w bits (w up to 6 depending on the exponent length). That is about log2(e) squarings and about log2(e)/(w+1) multiplications instead of log2(e)/2 for plain binary exponentiation.
 
-**`--powm gmp`** — функция `mpz_powm`. Внутри она использует **редукцию Монтгомери**: представляет числа так, что остаток берётся сдвигом вместо деления. На числах общего вида она примерно в 1,4 раза быстрее нашего окна с делением. На числах \(2^k \pm 1\) медленнее, потому что не знает об их особом виде.
+**`--powm gmp`** is the `mpz_powm` function. Internally it uses **Montgomery reduction**: numbers are represented so that the remainder is taken by shifting instead of dividing. On general numbers it is about 1.4 times faster than our window with division. On numbers of the form 2^k +/- 1 it is slower, because it does not know about their special form.
 
 ---
 
-## Производительность
+## Performance
 
-Замеры в этой песочнице (Linux, x86-64, 2 ядра). Дома числа будут другими, но соотношения сохранятся.
+Measurements in this sandbox (Linux, x86-64, 2 cores). Numbers at home will differ, but the ratios hold.
 
-| Задача | Время |
+| Task | Time |
 |---|---|
-| BPSW для \(2^{127}-1\) | ≈ 0,1 мс |
-| BPSW для \(M_{9941}\) (2993 цифры), `auto` | 130 мс |
-| BPSW для \(M_{9941}\), `--reduction division` | 389 мс |
-| BPSW для \(M_{21701}\) (6533 цифры), `auto` | 0,85 с |
-| BPSW для \(M_{21701}\), `--reduction division` | 2,9 с |
-| 1 раунд Миллера–Рабина, \(M_{9941}\), `division` + `window` / `division` + `gmp` | 301 / 218 мс |
-| 1 раунд Миллера–Рабина, \(M_{9941}\), `auto` + `window` / `auto` + `gmp` | 98 / 225 мс |
-| Люка–Лемер для \(M_{4423}\) (1332 цифры), debug | 88 мс |
-| Люка–Лемер для \(M_{23209}\) (6987 цифр), debug | 0,95 с |
-| Люка–Лемер для \(M_{44497}\) (13395 цифр), debug | 3,5 с |
+| BPSW for 2^127 - 1 | ~0.1 ms |
+| BPSW for M_9941 (2993 digits), `auto` | 130 ms |
+| BPSW for M_9941, `--reduction division` | 389 ms |
+| BPSW for M_21701 (6533 digits), `auto` | 0.85 s |
+| BPSW for M_21701, `--reduction division` | 2.9 s |
+| One Miller-Rabin round, M_9941, `division` + `window` / `division` + `gmp` | 301 / 218 ms |
+| One Miller-Rabin round, M_9941, `auto` + `window` / `auto` + `gmp` | 98 / 225 ms |
+| Lucas-Lehmer for M_4423 (1332 digits), debug build | 88 ms |
+| Lucas-Lehmer for M_23209 (6987 digits), debug build | 0.95 s |
+| Lucas-Lehmer for M_44497 (13395 digits), debug build | 3.5 s |
 
-Советы:
+Tips:
 
-- **Числа \(2^k \pm 1\)**: оставляйте настройки по умолчанию (`auto` + `window`).
-- **Числа общего вида**: `--powm gmp` ускоряет этап Миллера–Рабина.
-- **Самый быстрый тест Лукаса**: `--lucas extra-strong`, потому что при \(Q = 1\) нужно меньше умножений.
-- **Много раундов Миллера–Рабина**: ставьте `-j` по числу ядер. Раунды делятся между потоками почти без накладных расходов.
-- **Тест Лукаса** стоит примерно как 2–4 раунда Миллера–Рабина, поэтому весь BPSW обходится примерно в 3–5 раундов.
+- **Numbers of the form 2^k +/- 1**: keep the defaults (`auto` + `window`).
+- **General numbers**: `--powm gmp` speeds up the Miller-Rabin stage.
+- **The fastest Lucas test**: `--lucas extra-strong`, because with Q = 1 fewer multiplications are needed.
+- **Many Miller-Rabin rounds**: set `-j` to the number of cores. Rounds are shared between threads with almost no overhead.
+- **The Lucas test** costs about as much as 2-4 Miller-Rabin rounds, so the whole BPSW costs about 3-5 rounds.
 
-**Ограничения.** GMP умножает большие числа через FFT по целым модулям: это точное, но более медленное преобразование, чем у gwnum. gwnum использует FFT на числах с плавающей точкой, написанный на ассемблере, со «встроенной» редукцией по модулю \(k\cdot2^n\pm c\). Поэтому на числах из миллионов цифр gwnum/Prime95 будут в разы быстрее. Здесь от этой идеи взята только редукция сдвигами.
+**Limitations.** GMP multiplies large numbers through an integer-modulus FFT: exact, but a slower transform than gwnum's. gwnum uses a floating-point FFT written in assembly with "built-in" reduction modulo k*2^n +/- c. So on numbers with millions of digits gwnum/Prime95 will be several times faster. Only the shift reduction idea is borrowed here.
 
 ---
 
-## Структура проекта
+## Project layout
 
 ```
 src/
-  main.rs              точка входа: разбор флагов, запуск теста, коды возврата
-  cli.rs               описание флагов и подкоманд (clap)
-  report.rs            вывод отчёта: текст, JSON, --quiet
+  main.rs              entry point: flag parsing, running the test, exit codes
+  cli.rs               flags and subcommands (clap)
+  report.rs            report output: text, JSON, --quiet
+  progress.rs          progress bars (indicatif) and redirected-log progress
   lib.rs
   input/
-    mod.rs             чтение числа из флага, файла или stdin
-    expr.rs            разбор выражений: + − * ^ ** () 0x 0b
+    mod.rs             reading the number from a flag, a file or stdin
+    expr.rs            expression parsing: + - * ^ ** () 0x 0b
   arith/
-    ring.rs            ModRing: сокращение (деление / Барретт / сдвиги / kb), окно для степени
-    jacobi.rs          символ Якоби и НОД с малым числом
-    sieve.rs           решето Эратосфена
+    ring.rs            ModRing: reduction (division / Barrett / shifts / kb), window for powers
+    jacobi.rs          Jacobi symbol and gcd with a small number
+    sieve.rs           sieve of Eratosthenes
   engine/
-    mod.rs             трейт ModEngine, EngineError, прогресс и контрольные точки
-    gmp.rs             GmpEngine поверх ModRing — единственный рабочий движок
-    gwnum.rs           заготовка FFI-движка gwnum (фича gwnum, по умолчанию выключена)
-    gpu.rs             заготовка GPU-движка (фича gpu, по умолчанию выключена)
+    mod.rs             ModEngine trait, EngineError, progress and checkpoints
+    gmp.rs             GmpEngine on top of ModRing, the only working engine
+    gwnum.rs           gwnum FFI engine stub (feature gwnum, off by default)
+    gpu.rs             GPU engine stub (feature gpu, off by default)
   primality/
-    mod.rs             Verdict, Pipeline (этапы с замером времени)
-    trial.rs           предварительные проверки и групповое пробное деление
-    bases.rs           детерминированные наборы ψ12/ψ13, первые простые, случайные основания
-    miller_rabin.rs    сильный тест, параллельный перебор оснований, команда mr
-    lucas.rs           параметры Селфриджа / A* / Бэйли, цепочка V_k, три вида теста
-    bpsw.rs            сборка BPSW из этапов
-    special.rs         определение вида числа: Мерсенн, Прот, Ризель
-    lucas_lehmer.rs    тест Люка–Лемера и просеивание делителей Мерсенна
-    proth.rs           тест Прота
-    llr.rs             тест LLR: подбор P и лестница V_k поверх движка
+    mod.rs             Verdict, Pipeline (stages with timing)
+    trial.rs           prechecks and grouped trial division
+    bases.rs           deterministic psi12/psi13 sets, first primes, random bases
+    miller_rabin.rs    strong test, parallel base search, the mr command
+    lucas.rs           Selfridge / A* / Baillie parameters, the V_k chain, three test kinds
+    bpsw.rs            assembly of BPSW from stages
+    special.rs         number form detection: Mersenne, Proth, Riesel
+    lucas_lehmer.rs    Lucas-Lehmer test and the Mersenne divisor sieve
+    proth.rs           Proth test
+    llr.rs             LLR test: P selection and the V_k ladder on top of the engine
 tests/
-  known_numbers.rs     проверки на известных простых и псевдопростых
-  special_forms.rs     три особых теста, определение вида, контрольные точки
-  engine_conformance.rs сверка движка с ModRing и редукции kb с делением
+  known_numbers.rs     checks against known primes and pseudoprimes
+  special_forms.rs     the three special tests, form detection, checkpoints
+  engine_conformance.rs engine vs ModRing and the kb reduction vs division
+  progress_report.rs   progress mode selection and counter bookkeeping
 ```
 
-## Тесты
+## Tests
 
 ```
-cargo test --release
+cargo test
 ```
 
-Что проверяется:
+What is checked:
 
-- Все числа до 100 000: ответы `mr` и всех 12 вариантов `bpsw` совпадают с решетом.
-- Сильные псевдопростые по основанию 2 (2047, 3277, 4033, …) отсеивает этап Лукаса.
-- Известные псевдопростые Лукаса проходят соответствующий вид теста. Это проверяет, что тест реализован ровно по определению. При этом BPSW их отклоняет:
-  - обычные: 323, 377, 1159, …;
-  - сильные: 5459, 5777, 10877, …;
-  - экстра-сильные: 989, 3239, 5777, ….
-- 397-значное число Арно (сильное псевдопростое по всем простым основаниям меньше 307) проходит Миллера–Рабина по 60 простым основаниям, но BPSW его отклоняет.
-- Простые и составные числа вида \(2^k \pm 1\) проверяются при всех сочетаниях `--reduction` и `--powm`.
-- Сокращение сдвигами совпадает с обычным остатком, в том числе для отрицательных чисел.
-- Разбор выражений.
-- Определение вида числа: Мерсенн, Прот, Ризель; область \(k \ge 2^m\) отсекается, \(k = 1\) у Ризеля считается Мерсенном.
-- Тест Люка–Лемера: известные простые Мерсенна (3, 7, 31, 127, 521, …) дают «ПРОСТОЕ», составные показатели и \(M_{523}, M_{1277}\) — «НЕ ПРОСТОЕ».
-- Просеивание делителей Мерсенна находит \(q = 47\) для \(M_{23}\) и не путает \(q = 7\) с делителем \(M_3 = 7\).
-- Тесты Прота и LLR сверяются с независимым BPSW на всех малых числах вида \(k\cdot 2^n \pm 1\) (\(k\) нечётное, \(n\) до 17).
-- Быстрый путь \(P = 4\) в LLR даёт тот же ответ, что и универсальный подбор \(P\), на всех проверочных числах.
-- Прот вне области \(k < 2^n\) возвращает «ВЕРОЯТНО ПРОСТОЕ», а не «ПРОСТОЕ».
-- Движок `GmpEngine` совпадает с `ModRing` при всех четырёх режимах редукции, включая пакетные пачки по 1000 шагов.
-- Редукция `kb` совпадает с обычным остатком на случайных значениях и границах \(0, N-1, N, (N-1)^2\), и включается в `auto` только для Прота и Ризеля при \(n \ge 256\).
-- Контрольная точка: запись и чтение, обнаружение порчи по контрольной сумме, продолжение с середины даёт тот же вердикт.
-- Выбор недоступного движка возвращает типизированную ошибку, а не тихо подставляет `gmp`.
+- Every number up to 100000: the answers of `mr` and of all 12 `bpsw` variants match the sieve.
+- Strong pseudoprimes to base 2 (2047, 3277, 4033, ...) are rejected by the Lucas stage.
+- Known Lucas pseudoprimes pass the matching kind of test. This checks that the test follows its definition exactly. BPSW still rejects them:
+  - standard: 323, 377, 1159, ...;
+  - strong: 5459, 5777, 10877, ...;
+  - extra-strong: 989, 3239, 5777, ....
+- Arnault's 397-digit number (a strong pseudoprime to every prime base below 307) passes Miller-Rabin with 60 prime bases, but BPSW rejects it.
+- Prime and composite numbers of the form 2^k +/- 1 are checked under every combination of `--reduction` and `--powm`.
+- The shift reduction matches the ordinary remainder, negative numbers included.
+- Expression parsing.
+- Number form detection: Mersenne, Proth, Riesel; the range k >= 2^m is rejected, and k = 1 for Riesel is treated as Mersenne.
+- Lucas-Lehmer: known Mersenne primes (3, 7, 31, 127, 521, ...) give PRIME, composite exponents and M_523, M_1277 give COMPOSITE.
+- The Mersenne divisor sieve finds q = 47 for M_23 and does not mistake q = 7 for a divisor of M_3 = 7.
+- The Proth and LLR tests are checked against an independent BPSW on all small numbers k*2^n +/- 1 (odd k, n up to 17).
+- The P = 4 fast path of LLR gives the same answer as the universal search on every test number.
+- Proth outside k < 2^n returns PROBABLE PRIME, not PRIME.
+- `GmpEngine` matches `ModRing` under all four reduction modes, including batches of 1000 steps.
+- The `kb` reduction matches the ordinary remainder on random values and on the boundaries 0, N-1, N, (N-1)^2, and `auto` enables it only for Proth and Riesel when n >= 256.
+- A checkpoint is written and read, corruption is caught by the checksum, and resuming from the middle gives the same verdict.
+- Selecting an unavailable engine returns a typed error instead of silently using `gmp`.
+- Progress mode selection and counter bookkeeping.
 
-## Лицензии
+## Licenses
 
-Код проекта распространяется под лицензией MIT. GMP и rug распространяются под LGPL-3.0+. Если вы будете распространять собранный `.exe`, учтите, что GMP встроен в него статически.
+The project code is distributed under the MIT license. GMP and rug are distributed under LGPL-3.0+. If you distribute a built executable, note that GMP is linked into it statically.

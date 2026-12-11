@@ -1,3 +1,5 @@
+//! Verdicts, report stages and the timed pipeline.
+
 pub mod bases;
 pub mod bpsw;
 pub mod llr;
@@ -26,9 +28,9 @@ impl Verdict {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Verdict::Prime(_) => "ПРОСТОЕ",
-            Verdict::ProbablePrime(_) => "ВЕРОЯТНО ПРОСТОЕ",
-            Verdict::NotPrime(_) => "НЕ ПРОСТОЕ",
+            Verdict::Prime(_) => "PRIME",
+            Verdict::ProbablePrime(_) => "PROBABLE PRIME",
+            Verdict::NotPrime(_) => "COMPOSITE",
         }
     }
 
@@ -40,6 +42,15 @@ impl Verdict {
         }
     }
 
+    /// Short word used in stage results.
+    pub fn short(&self) -> &'static str {
+        match self {
+            Verdict::Prime(_) => "prime",
+            Verdict::ProbablePrime(_) => "probable prime",
+            Verdict::NotPrime(_) => "composite",
+        }
+    }
+
     pub fn reason(&self) -> &str {
         match self {
             Verdict::Prime(r) | Verdict::ProbablePrime(r) | Verdict::NotPrime(r) => r,
@@ -47,7 +58,7 @@ impl Verdict {
     }
 }
 
-/// Результат одного этапа: либо продолжаем, либо ответ уже известен.
+/// Result of one stage: either continue or the answer is already known.
 pub enum Step {
     Pass,
     Stop(Verdict),
@@ -67,9 +78,15 @@ pub struct Outcome {
     pub notes: Vec<String>,
 }
 
-/// Последовательность этапов с замером времени каждого.
+/// A sequence of stages with each one timed.
+///
+/// Stages are declared up front (`stage(name)`), then executed one by one
+/// through `run_next`. Declaring them in advance lets the special tests
+/// build a progress bar with the right number of segments.
 #[derive(Default)]
 pub struct Pipeline {
+    plan: Vec<String>,
+    next: usize,
     stages: Vec<Stage>,
     notes: Vec<String>,
 }
@@ -91,13 +108,44 @@ impl Pipeline {
         self.stages.push(stage);
     }
 
-    pub fn run(&mut self, name: impl Into<String>, f: impl FnOnce() -> Step) -> Option<Verdict> {
+    /// Declares a stage in the plan.
+    pub fn stage(&mut self, name: impl Into<String>) {
+        self.plan.push(name.into());
+    }
+
+    /// Names of all planned stages.
+    pub fn plan(&self) -> &[String] {
+        &self.plan
+    }
+
+    /// Runs the next planned stage, timing it.
+    pub fn run_next(&mut self, f: impl FnOnce() -> Step) -> Option<Verdict> {
+        let name = self
+            .plan
+            .get(self.next)
+            .cloned()
+            .unwrap_or_else(|| "stage".to_string());
+        self.next += 1;
         let start = Instant::now();
         let step = f();
         let millis = start.elapsed().as_secs_f64() * 1e3;
         let (result, verdict) = match step {
-            Step::Pass => ("пройден".to_string(), None),
-            Step::Stop(v) => (v.label().to_lowercase(), Some(v)),
+            Step::Pass => ("passed".to_string(), None),
+            Step::Stop(v) => (v.short().to_string(), Some(v)),
+        };
+        self.stages.push(Stage { name, millis, result });
+        verdict
+    }
+
+    /// Runs a single named stage outside the plan (for the special tests'
+    /// main body, whose label carries the engine name).
+    pub fn run_named(&mut self, name: impl Into<String>, f: impl FnOnce() -> Step) -> Option<Verdict> {
+        let start = Instant::now();
+        let step = f();
+        let millis = start.elapsed().as_secs_f64() * 1e3;
+        let (result, verdict) = match step {
+            Step::Pass => ("passed".to_string(), None),
+            Step::Stop(v) => (v.short().to_string(), Some(v)),
         };
         self.stages.push(Stage {
             name: name.into(),

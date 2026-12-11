@@ -1,6 +1,6 @@
 use rug::Integer;
 
-/// Символ Якоби (a/n) для малого `a` и нечётного n > 0.
+/// Jacobi symbol (a/n) for a small `a` and odd n > 0.
 pub fn jacobi(a: i64, n: &Integer) -> i32 {
     debug_assert!(n.is_odd() && *n > 0);
     let mut sign = 1;
@@ -48,7 +48,7 @@ fn jacobi_u64(mut a: u64, mut n: u64) -> i32 {
     }
 }
 
-/// НОД(n, v) для малого v.
+/// gcd(n, v) for a small v.
 pub fn gcd_small(n: &Integer, v: u64) -> u64 {
     if v == 0 {
         return 0;

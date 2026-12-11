@@ -15,11 +15,11 @@ pub struct Context<'a> {
     pub title: &'a str,
     pub total: Duration,
     pub opts: &'a CommonArgs,
-    /// Имя движка арифметики.
+    /// Name of the arithmetic engine.
     pub engine: &'a str,
-    /// Вид числа (`mersenne`, `proth`, `riesel`) для особых тестов.
+    /// Number form (`mersenne`, `proth`, `riesel`) for the special tests.
     pub form: Option<&'a str>,
-    /// Параметры теста: p, найденное a, P и u₀ и т. п.
+    /// Test parameters: p, the found a, P and u0, and so on.
     pub params: &'a [(String, String)],
 }
 
@@ -61,38 +61,41 @@ pub fn print(ctx: &Context, outcome: &Outcome) -> Result<()> {
         return Ok(());
     }
 
-    println!("Ввод:    {}", shorten(ctx.source.trim(), 80));
+    println!("Input:   {}", shorten(ctx.source.trim(), 80));
     match &digits {
-        Some(d) if d.len() <= PREVIEW_DIGITS || ctx.opts.show_number => println!("Число:   {d}"),
-        Some(d) => println!("Число:   {}…{}", &d[..20], &d[d.len() - 20..]),
+        Some(d) if d.len() <= PREVIEW_DIGITS || ctx.opts.show_number => println!("Number:  {d}"),
+        Some(d) => println!("Number:  {}...{}", &d[..20], &d[d.len() - 20..]),
         None => {}
     }
     match &digits {
-        Some(d) => println!("Размер:  {bits} бит, {} десятичных цифр", d.len()),
-        None => println!("Размер:  {bits} бит, ≈{} десятичных цифр", approx_digits(bits)),
+        Some(d) => println!("Size:    {bits} bits, {} decimal digits", d.len()),
+        None => println!(
+            "Size:    {bits} bits, about {} decimal digits",
+            approx_digits(bits)
+        ),
     }
     if let Some(form) = ctx.form {
-        println!("Вид:     {form}");
+        println!("Form:    {form}");
     }
-    println!("Тест:    {}", ctx.title);
-    println!("Движок:  {}", ctx.engine);
+    println!("Test:    {}", ctx.title);
+    println!("Engine:  {}", ctx.engine);
     for (k, v) in ctx.params {
         println!("         {k} = {v}");
     }
     for note in &outcome.notes {
         println!("         {note}");
     }
-    println!("Этапы:");
+    println!("Stages:");
     for s in &outcome.stages {
-        println!("  {:>12}  {} — {}", fmt_ms(s.millis), s.name, s.result);
+        println!("  {:>12}  {} - {}", fmt_ms(s.millis), s.name, s.result);
     }
     println!();
     println!(
-        "Итог:    {} ({})",
+        "Result:  {} ({})",
         outcome.verdict.label(),
         outcome.verdict.reason()
     );
-    println!("Время:   {}", fmt_ms(ctx.total.as_secs_f64() * 1e3));
+    println!("Time:    {}", fmt_ms(ctx.total.as_secs_f64() * 1e3));
     Ok(())
 }
 
@@ -117,14 +120,14 @@ fn shorten(s: &str, max: usize) -> String {
     format!("{head}...{tail}")
 }
 
-fn fmt_ms(ms: f64) -> String {
+pub fn fmt_ms(ms: f64) -> String {
     if ms < 1.0 {
-        format!("{:.2} мкс", ms * 1e3)
+        format!("{:.2} us", ms * 1e3)
     } else if ms < 1e3 {
-        format!("{ms:.2} мс")
+        format!("{ms:.2} ms")
     } else if ms < 60e3 {
-        format!("{:.2} с", ms / 1e3)
+        format!("{:.2} s", ms / 1e3)
     } else {
-        format!("{:.2} мин", ms / 60e3)
+        format!("{:.2} min", ms / 60e3)
     }
 }

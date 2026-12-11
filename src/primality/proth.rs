@@ -1,28 +1,28 @@
-//! Тест Прота для чисел N = k·2^n + 1 (k нечётное, k < 2^n).
+//! Proth test for numbers N = k·2^n + 1 (odd k, k < 2^n).
 //!
-//! Теорема Прота: если для какого-то a выполнено
-//! a^((N−1)/2) ≡ −1 (mod N), то N простое.
+//! Proth's theorem: if a^((N−1)/2) ≡ −1 (mod N) for some a, then N is prime.
 //!
-//! Показатель равен k·2^(n−1): сначала a^k скользящим окном, затем n − 1
-//! возведений в квадрат пачками через [`ModEngine::square_sub_many`].
+//! The exponent is k·2^(n−1): first a^k by sliding window, then n − 1
+//! squarings in batches through [`ModEngine::square_sub_many`].
 
 use super::lucas_lehmer::is_prime_u64;
 use super::special::SpecialForm;
-use super::{trial, Outcome, Pipeline, Stage, Verdict};
+use super::{trial, Outcome, Pipeline, Stage, Step, Verdict};
 use crate::arith::jacobi;
 use crate::engine::{resume_from, Driver, EngineResult, GmpEngine, ModEngine, RunConfig};
+use crate::progress::Progress;
 use rug::Integer;
 
-/// Сколько оснований пробовать, прежде чем сдаться (по умолчанию).
+/// How many bases to try before giving up (default).
 pub const DEFAULT_MAX_BASES: usize = 50;
 
-/// Имя вида для контрольных точек.
+/// Checkpoint form name.
 pub const FORM: &str = "proth";
 
 #[derive(Clone, Debug)]
 pub struct ProthConfig {
     pub run: RunConfig,
-    /// Лимит попыток подобрать основание a.
+    /// Limit on the number of bases a.
     pub max_bases: usize,
 }
 
@@ -35,48 +35,69 @@ impl Default for ProthConfig {
     }
 }
 
-/// Итог теста Прота.
+/// Proth test result.
 #[derive(Clone, Debug)]
 pub struct ProthReport {
-    /// Найденное основание.
+    /// The base that was found.
     pub base: u64,
 }
 
-/// Тест Прота. `form` — вид числа из [`super::special::detect_form`].
-pub fn check(form: &SpecialForm, cfg: &ProthConfig) -> EngineResult<(Outcome, Option<ProthReport>)> {
+/// Proth test. `form` comes from [`super::special::detect_form`].
+pub fn check(
+    form: &SpecialForm,
+    cfg: &ProthConfig,
+    progress: Option<&mut Progress>,
+) -> EngineResult<(Outcome, Option<ProthReport>)> {
     cfg.run.engine.ensure_available()?;
     let n = modulus(form);
     let (k, exp) = (form.k.clone(), form.exponent as u64);
     let mut pipe = Pipeline::new();
+    pipe.stage("trial division");
+    pipe.stage("perfect square check");
+    pipe.stage(format!(
+        "Proth criterion, exponent {k}*2^{}",
+        exp.saturating_sub(1)
+    ));
 
-    if let Some(v) = pipe.run("пробное деление", || {
-        trial::prechecks(&n, cfg.run.trial_limit)
-    }) {
+    let mut bar: Option<&mut Progress> = progress;
+    if let Some(bar) = bar.as_mut() {
+        bar.stages(format!("Proth, {k}*2^{exp} + 1"), 3);
+    }
+
+    if let Some(v) = pipe.run_next(|| trial::prechecks(&n, cfg.run.trial_limit)) {
         return Ok((pipe.finish(v), None));
     }
     if !form.provable {
         pipe.note(format!(
-            "k = {k} ≥ 2^{exp}: это вне области теоремы Прота, ответ будет не доказательством"
+            "k = {k} >= 2^{exp}: this is outside Proth's theorem, so the answer will not be a proof"
         ));
     }
-    if n.is_perfect_square() {
-        return Ok((pipe.finish(Verdict::NotPrime("N — полный квадрат".into())), None));
+    let square = n.is_perfect_square();
+    if let Some(v) = pipe.run_next(|| {
+        if square {
+            Step::Stop(Verdict::NotPrime("N is a perfect square".into()))
+        } else {
+            Step::Pass
+        }
+    }) {
+        return Ok((pipe.finish(v), None));
     }
 
-    // Перебираем основания: если для a выполнено r ≡ 1, критерий
-    // неинформативен, и берём следующее a (до --max-bases).
     let minus_one = Integer::from(&n - 1u32);
     let start = std::time::Instant::now();
     let mut used = Vec::new();
     let mut tried = 0usize;
     let mut a = 3u64;
     let mut final_value = None;
+
+    // Bases are tried in turn: if r ≡ 1 the criterion is uninformative, so
+    // the next a is taken (up to --max-bases).
     while tried < cfg.max_bases {
         if !is_prime_u64(a) {
             a += 2;
             continue;
         }
-        // a ≡ ±1 (mod N) и a ≥ N считаются тривиально и ничего не доказывают.
+        // a ≡ ±1 (mod N) and a >= N are trivial and prove nothing.
         if Integer::from(a) >= n || Integer::from(a) % &n == 1u32 || Integer::from(a + 1) == n {
             a += 2;
             continue;
@@ -85,12 +106,15 @@ pub fn check(form: &SpecialForm, cfg: &ProthConfig) -> EngineResult<(Outcome, Op
             0 => {
                 return Ok((
                     pipe.finish(Verdict::NotPrime(format!(
-                        "символ Якоби ({a}/N) = 0, то есть N делится на {a}"
+                        "Jacobi symbol ({a}/N) = 0, so N is divisible by {a}"
                     ))),
                     None,
                 ))
             }
             -1 => {
+                if let Some(b) = bar.as_deref_mut() {
+                    b.set_message(format!("computing base a = {a}"));
+                }
                 let (value, resumed) = compute(&n, &k, exp, a, &cfg.run)?;
                 used.push(a);
                 if value != 1 {
@@ -103,38 +127,38 @@ pub fn check(form: &SpecialForm, cfg: &ProthConfig) -> EngineResult<(Outcome, Op
         tried += 1;
         a += 2;
     }
-    let millis = start.elapsed().as_secs_f64() * 1e3;
     pipe.push(Stage {
         name: format!(
-            "критерий Прота: основания {}, показатель {k}·2^{}, движок {}",
+            "Proth criterion: bases {}, exponent {k}*2^{}, engine {}",
             used.iter().map(u64::to_string).collect::<Vec<_>>().join(", "),
             exp.saturating_sub(1),
             cfg.run.engine.name()
         ),
-        millis,
+        millis: start.elapsed().as_secs_f64() * 1e3,
         result: match &final_value {
-            Some((_, _, true)) => "возведение в степень, продолжено с контрольной точки".to_string(),
-            Some(_) => "возведение в степень".to_string(),
-            None => "все основания дали r ≡ 1".to_string(),
+            Some((_, _, true)) => "exponentiation, resumed from a checkpoint".to_string(),
+            Some(_) => "exponentiation".to_string(),
+            None => "every base gave r = 1".to_string(),
         },
     });
+
     if used.is_empty() {
         return Ok((
             pipe.finish(Verdict::ProbablePrime(format!(
-                "ни одно из {0} проверенных простых оснований не дало (a/N) = −1 \
-                 (N не полный квадрат), критерий Прота применить не удалось",
+                "none of the {} tested prime bases gave (a/N) = -1 (N is not a perfect square), \
+                 so Proth's criterion could not be applied",
                 cfg.max_bases
             ))),
             None,
         ));
     }
-    pipe.note(format!("основания с (a/N) = −1: {used:?}"));
+    pipe.note(format!("bases with (a/N) = -1: {used:?}"));
 
     let Some((base, value, _resumed)) = final_value else {
         return Ok((
             pipe.finish(Verdict::ProbablePrime(format!(
-                "для всех испробованных оснований {used:?} выполнено r ≡ 1: \
-                 критерий Прота не информативен (попыток: {})",
+                "every tested base {used:?} gave r = 1, so Proth's criterion is uninformative \
+                 (attempts: {})",
                 cfg.max_bases
             ))),
             None,
@@ -143,22 +167,21 @@ pub fn check(form: &SpecialForm, cfg: &ProthConfig) -> EngineResult<(Outcome, Op
 
     let verdict = if value == minus_one && form.provable {
         Verdict::Prime(format!(
-            "теорема Прота: {base}^((N−1)/2) ≡ −1 (mod N) при k < 2^{exp}"
+            "Proth's theorem: {base}^((N−1)/2) = -1 (mod N) with k < 2^{exp}"
         ))
     } else if value == minus_one {
         Verdict::ProbablePrime(format!(
-            "критерий Эйлера для a = {base} выполнен, но k = {k} ≥ 2^{exp}: \
-             теорема Прота здесь не применима, доказательства нет"
+            "Euler's criterion holds for a = {base}, but k = {k} >= 2^{exp}: Proth's theorem does \
+             not apply here, so this is not a proof"
         ))
     } else if value == 1 {
-        Verdict::ProbablePrime(format!("{base}^((N−1)/2) ≡ 1 (mod N): основание неинформативно"))
+        Verdict::ProbablePrime(format!("{base}^((N−1)/2) = 1 (mod N): the base is uninformative"))
     } else {
         Verdict::NotPrime(format!(
-            "{base}^((N−1)/2) ≢ −1 (mod N): критерий Прота нарушен, N составное"
+            "{base}^((N−1)/2) != -1 (mod N): Proth's criterion fails, so N is composite"
         ))
     };
-    let report = Some(ProthReport { base });
-    Ok((pipe.finish(verdict), report))
+    Ok((pipe.finish(verdict), Some(ProthReport { base })))
 }
 
 /// N = k·2^n + 1.
@@ -166,8 +189,8 @@ pub fn modulus(form: &SpecialForm) -> Integer {
     Integer::from(&form.k << form.exponent) + 1u32
 }
 
-/// Вычисляет a^((N−1)/2) = (a^k)^(2^(n−1)) mod N.
-/// Возвращает значение и признак продолжения с контрольной точки.
+/// Computes a^((N−1)/2) = (a^k)^(2^(n−1)) mod N.
+/// Returns the value and whether it resumed from a checkpoint.
 pub fn compute(
     n: &Integer,
     k: &Integer,
@@ -185,7 +208,7 @@ pub fn compute(
     ];
     let resume = resume_from(run, FORM, &params, total);
     if let Some(w) = &resume.warning {
-        eprintln!("предупреждение: {w}");
+        eprintln!("warning: {w}");
     }
     let mut engine = GmpEngine::new(n, run.ring());
     let mut value = engine.init(&Integer::from(base))?;
@@ -194,8 +217,8 @@ pub fn compute(
         value = engine.init(&p.state)?;
     }
     let mut done = resume.done();
-    // Продолжение среди шагов a^k не поддерживается: такие шаги редки
-    // (log₂ k), поэтому начинаем возведение в степень заново.
+    // Resuming in the middle of a^k is not supported: those steps are few
+    // (log2 k), so the exponentiation starts over.
     if done < k_steps {
         value = engine.init(&Integer::from(base))?;
         done = 0;
@@ -207,22 +230,23 @@ pub fn compute(
     let mut driver = Driver::new(
         &mut engine,
         run,
-        format!("Прот, k = {k}, n = {exp}"),
+        format!("Proth, k = {k}, n = {exp}"),
         FORM,
         params,
         total,
         done + k_steps,
     );
     driver.advance(&mut value, 0, squares)?;
+    driver.finish();
     Ok((driver.to_integer(&value), resumed))
 }
 
-/// `value = a^k mod N` скользящим окном над `engine`.
+/// `value = a^k mod N` by sliding window over `engine`.
 fn pow_k(engine: &mut GmpEngine, value: &mut Integer, k: &Integer) {
     if k.significant_bits() <= 1 {
         return;
     }
-    // Таблица нечётных степеней: a, a³, a⁵, …
+    // Table of odd powers: a, a³, a⁵, …
     let mut a2 = value.clone();
     engine.sqr(&mut a2);
     let mut table = vec![value.clone()];

@@ -1,5 +1,5 @@
-//! Проверки трёх особых тестов: определения вида, тестов Люка–Лемера,
-//! Прота и LLR, контрольных точек и отказов движка.
+//! Checks of the three special tests: form detection, Lucas-Lehmer, Proth
+//! and LLR tests, checkpoints and engine refusals.
 
 use primelib::arith::{ModRing, PowMethod, ReductionMode, RingConfig};
 use primelib::engine::{Checkpoint, EngineError, EngineKind, GmpEngine, ModEngine, RunConfig};
@@ -51,19 +51,19 @@ fn llr_cfg() -> LlrConfig {
     }
 }
 
-/// Вид числа k·2^n ± 1, найденный `detect_form`.
+/// A form of k*2^n ± 1, as found by `detect_form` (or accepted unchecked).
 fn form_of(k: u64, n: u32, plus: bool) -> SpecialForm {
     let kind = if plus { FormKind::Proth } else { FormKind::Riesel };
     let value = form_value(k, n, plus);
-    // Для n за пределами области k < 2^n явная подкоманда тоже работает.
+    // Outside k < 2^n the explicit subcommand still works.
     detect_form(&value)
         .into_iter()
         .find(|f| f.kind == kind)
         .or_else(|| special::form_unchecked(&value, kind))
-        .unwrap_or_else(|| panic!("нет вида {kind:?} для {k}·2^{n}"))
+        .unwrap_or_else(|| panic!("no form {kind:?} for {k}*2^{n}"))
 }
 
-/// Число k·2^n ± 1.
+/// The number k*2^n ± 1.
 fn form_value(k: u64, n: u32, plus: bool) -> Integer {
     let mut v = Integer::from(k) << n;
     if plus {
@@ -74,7 +74,7 @@ fn form_value(k: u64, n: u32, plus: bool) -> Integer {
     v
 }
 
-/// Эталон: независимый BPSW по тому же числу.
+/// Oracle: an independent BPSW run on the same number.
 fn bpsw_says_prime(n: &Integer) -> bool {
     bpsw::check(
         n,
@@ -89,6 +89,7 @@ fn bpsw_says_prime(n: &Integer) -> bool {
             trial_limit: 0,
             ring: RING,
         },
+        None,
     )
     .verdict
     .is_prime_like()
@@ -96,7 +97,7 @@ fn bpsw_says_prime(n: &Integer) -> bool {
 
 #[test]
 fn detects_special_forms() {
-    // Мерсенн.
+    // Mersenne.
     for p in [2u32, 3, 31, 127] {
         let n = (Integer::from(1) << p) - 1u32;
         let forms = detect_form(&n);
@@ -109,7 +110,7 @@ fn detects_special_forms() {
         assert!(m.provable);
     }
 
-    // Прот и Ризель.
+    // Proth and Riesel.
     let f = form_of(3, 100, true);
     assert_eq!(f.k, 3);
     assert_eq!(f.exponent, 100);
@@ -122,22 +123,22 @@ fn detects_special_forms() {
     assert!(f.provable);
     assert_eq!(f.sign, -1);
 
-    // k ≥ 2^n — вне области теоремы, вид не возвращается как «особый».
+    // k >= 2^n is outside the theorem, so no "special" form is returned.
     assert!(detect_form(&form_value(9, 3, true)).is_empty());
     assert!(detect_form(&form_value(9, 3, false)).is_empty());
-    // Но явная подкоманда такой вид принимает (с пометкой «не доказуемо»).
+    // But the explicit subcommand accepts it (marked as not provable).
     let f = special::form_unchecked(&form_value(9, 3, true), FormKind::Proth).unwrap();
     assert!(!f.provable);
     assert_eq!(f.k, 9);
 
-    // k = 1 у Ризеля — это Мерсенн, отдельным видом не возвращается.
+    // k = 1 for Riesel is Mersenne and is not returned as a separate form.
     let n = (Integer::from(1) << 61) - 1u32;
     let forms = detect_form(&n);
     assert!(forms.iter().all(|f| f.kind != FormKind::Riesel));
 
-    // Обычное число не подходит ни подо что.
+    // An ordinary number fits nothing.
     assert!(detect_form(&Integer::from(1000003)).is_empty());
-    // Чётные и малые — тоже.
+    // Neither do even and small numbers.
     assert!(detect_form(&Integer::from(2)).is_empty());
     assert!(detect_form(&Integer::from(1)).is_empty());
 }
@@ -145,10 +146,10 @@ fn detects_special_forms() {
 #[test]
 fn lucas_lehmer_known_mersenne_primes() {
     for p in [2u64, 3, 5, 7, 13, 17, 19, 31, 61, 89, 107, 127, 521] {
-        let out = lucas_lehmer::check(p, &ll_cfg()).unwrap();
+        let out = lucas_lehmer::check(p, &ll_cfg(), None).unwrap();
         assert!(
             out.verdict.is_prime_like(),
-            "M_{p} должно быть простым: {:?}",
+            "M_{p} must be prime: {:?}",
             out.verdict
         );
     }
@@ -156,29 +157,29 @@ fn lucas_lehmer_known_mersenne_primes() {
 
 #[test]
 fn lucas_lehmer_known_composites() {
-    // Составные показатели: N заведомо составное.
+    // Composite exponents: N is composite for sure.
     for p in [11u64, 23, 29, 37, 41, 43, 47, 53, 59, 67] {
-        let out = lucas_lehmer::check(p, &ll_cfg()).unwrap();
+        let out = lucas_lehmer::check(p, &ll_cfg(), None).unwrap();
         assert!(!out.verdict.is_prime_like(), "M_{p}: {:?}", out.verdict);
     }
-    // Простые p, но не Мерсенн: M_523, M_1277.
+    // Prime p that do not give Mersenne primes: M_523, M_1277.
     for p in [523u64, 1277] {
-        let out = lucas_lehmer::check(p, &ll_cfg()).unwrap();
+        let out = lucas_lehmer::check(p, &ll_cfg(), None).unwrap();
         assert!(!out.verdict.is_prime_like(), "M_{p}: {:?}", out.verdict);
     }
 }
 
 #[test]
 fn mersenne_sieve_finds_divisor() {
-    // 2^23 − 1 = 47 · 178481, и 47 = 2·1·23 + 1 подходит под форму.
+    // 2^23 - 1 = 47 * 178481, and 47 = 2*1*23 + 1 has the right form.
     let n = lucas_lehmer::modulus(23);
-    let step = lucas_lehmer::mersenne_factor_stage(&n, 23, 100_000);
+    let step = lucas_lehmer::mersenne_factor_stage(&n, 23, 100_000, None);
     assert!(!matches!(step, primelib::primality::Step::Pass));
 
-    // q = 2·j·p + 1 может совпасть с самим N (p = 3, q = 7) — это не делитель.
+    // q = 2*j*p + 1 can equal N itself (p = 3, q = 7): that is not a divisor.
     let n = lucas_lehmer::modulus(3);
     assert!(matches!(
-        lucas_lehmer::mersenne_factor_stage(&n, 3, 100_000),
+        lucas_lehmer::mersenne_factor_stage(&n, 3, 100_000, None),
         primelib::primality::Step::Pass
     ));
 }
@@ -191,11 +192,11 @@ fn proth_matches_bpsw_on_small_forms() {
             if k % 2 == 1 {
                 let f = form_of(k, n, true);
                 let value = Integer::from(&f.k << f.exponent) + 1u32;
-                let (out, _) = proth::check(&f, &proth_cfg()).unwrap();
+                let (out, _) = proth::check(&f, &proth_cfg(), None).unwrap();
                 assert_eq!(
                     out.verdict.is_prime_like(),
                     bpsw_says_prime(&value),
-                    "Прот {k}·2^{n} + 1 = {value}: {:?}",
+                    "Proth {k}*2^{n} + 1 = {value}: {:?}",
                     out.verdict
                 );
             }
@@ -206,24 +207,24 @@ fn proth_matches_bpsw_on_small_forms() {
 
 #[test]
 fn proth_reports_proof_only_in_its_domain() {
-    // 9·2^3 + 1 = 73 простое, но k = 9 ≥ 2^3: только критерий Эйлера.
+    // 9*2^3 + 1 = 73 is prime, but k = 9 >= 2^3: Euler's criterion only.
     let f = form_of(9, 3, true);
-    let (out, _) = proth::check(&f, &proth_cfg()).unwrap();
+    let (out, _) = proth::check(&f, &proth_cfg(), None).unwrap();
     assert_eq!(out.verdict.token(), "probable_prime", "{:?}", out.verdict);
 
-    // 5·2^3 + 1 = 41 простое и в области теоремы: доказано.
+    // 5*2^3 + 1 = 41 is prime and inside the theorem's range: proved.
     let f = form_of(5, 3, true);
-    let (out, _) = proth::check(&f, &proth_cfg()).unwrap();
+    let (out, _) = proth::check(&f, &proth_cfg(), None).unwrap();
     assert_eq!(out.verdict.token(), "prime", "{:?}", out.verdict);
 }
 
 #[test]
 fn proth_rejects_composites() {
-    // 3·2^4 + 1 = 49 = 7²; 7·2^8 + 1 = 1793 = 11·163; 15·2^8 + 1 = 3841 = 23·167.
+    // 3*2^4 + 1 = 49 = 7^2; 7*2^8 + 1 = 1793 = 11*163; 15*2^8 + 1 = 3841 = 23*167.
     for (k, n) in [(3u64, 4u32), (7, 8), (15, 8)] {
         let f = form_of(k, n, true);
-        let (out, _) = proth::check(&f, &proth_cfg()).unwrap();
-        assert!(!out.verdict.is_prime_like(), "{k}·2^{n} + 1: {:?}", out.verdict);
+        let (out, _) = proth::check(&f, &proth_cfg(), None).unwrap();
+        assert!(!out.verdict.is_prime_like(), "{k}*2^{n} + 1: {:?}", out.verdict);
     }
 }
 
@@ -235,11 +236,11 @@ fn llr_matches_bpsw_on_small_forms() {
             if k % 2 == 1 && k != 1 {
                 let f = form_of(k, n, false);
                 let value = Integer::from(&f.k << f.exponent) - 1u32;
-                let (out, _) = llr::check(&f, &llr_cfg()).unwrap();
+                let (out, _) = llr::check(&f, &llr_cfg(), None).unwrap();
                 assert_eq!(
                     out.verdict.is_prime_like(),
                     bpsw_says_prime(&value),
-                    "LLR {k}·2^{n} − 1 = {value}: {:?}",
+                    "LLR {k}*2^{n} - 1 = {value}: {:?}",
                     out.verdict
                 );
             }
@@ -250,21 +251,21 @@ fn llr_matches_bpsw_on_small_forms() {
 
 #[test]
 fn llr_known_primes_and_composites() {
-    // Простые числа Ризеля.
+    // Riesel primes.
     for (k, n) in [(3u64, 3u32), (3, 4), (5, 4), (7, 4), (3, 6)] {
         let f = form_of(k, n, false);
         let value = Integer::from(&f.k << f.exponent) - 1u32;
-        let (out, _) = llr::check(&f, &llr_cfg()).unwrap();
+        let (out, _) = llr::check(&f, &llr_cfg(), None).unwrap();
         assert_eq!(
             out.verdict.is_prime_like(),
             bpsw_says_prime(&value),
-            "{k}·2^{n} − 1: {:?}",
+            "{k}*2^{n} - 1: {:?}",
             out.verdict
         );
     }
-    // 3·2^20 − 1 = 13·241979 — составное.
+    // 3*2^20 - 1 = 13 * 241979 is composite.
     let f = form_of(3, 20, false);
-    let (out, _) = llr::check(&f, &llr_cfg()).unwrap();
+    let (out, _) = llr::check(&f, &llr_cfg(), None).unwrap();
     assert!(!out.verdict.is_prime_like());
 }
 
@@ -279,14 +280,15 @@ fn llr_fast_path_matches_universal() {
                     run: llr_cfg().run,
                     fast_path: false,
                 },
+                None,
             )
             .unwrap()
             .0;
-            let fast = llr::check(&f, &llr_cfg()).unwrap().0;
+            let fast = llr::check(&f, &llr_cfg(), None).unwrap().0;
             assert_eq!(
                 slow.verdict.token(),
                 fast.verdict.token(),
-                "{k}·2^{n} − 1: быстрый путь P = 4 расходится с универсальным подбором"
+                "{k}*2^{n} - 1: the P = 4 fast path disagrees with the universal search"
             );
         }
     }
@@ -300,7 +302,7 @@ fn engine_selection_is_explicit() {
             Err(EngineError::Unavailable(msg)) => {
                 assert!(msg.contains(kind.name()), "{msg}");
             }
-            other => panic!("{kind:?} должен отказывать, а вернул {other:?}"),
+            other => panic!("{kind:?} must fail, but returned {other:?}"),
         }
     }
 }
@@ -311,7 +313,7 @@ fn checkpoint_roundtrip_and_resume() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("m127.cp");
 
-    // Честная точка: состояние после 60 шагов теста.
+    // A genuine checkpoint: the state after 60 steps of the test.
     let n = lucas_lehmer::modulus(127);
     let mut engine = GmpEngine::new(&n, RING);
     let mut s = engine.init(&Integer::from(4)).unwrap();
@@ -324,15 +326,15 @@ fn checkpoint_roundtrip_and_resume() {
         s,
     );
     point.write(&path).unwrap();
-    let back = Checkpoint::load(&path).unwrap().expect("файл читается");
+    let back = Checkpoint::load(&path).unwrap().expect("the file can be read");
     assert_eq!(back, point);
 
-    // Порча файла ловится контрольной суммой.
+    // Corruption is caught by the checksum.
     let text = point.render().replace("iteration 60", "iteration 61");
     assert!(Checkpoint::parse(&text).is_err());
 
-    // Продолжение с точки даёт тот же вердикт, что и полный прогон.
-    let full = lucas_lehmer::check(127, &ll_cfg()).unwrap();
+    // Resuming gives the same verdict as a full run.
+    let full = lucas_lehmer::check(127, &ll_cfg(), None).unwrap();
     let cfg = LlConfig {
         run: RunConfig {
             trial_limit: 0,
@@ -344,22 +346,18 @@ fn checkpoint_roundtrip_and_resume() {
         },
         factor_limit: 0,
     };
-    let resumed = lucas_lehmer::check(127, &cfg).unwrap();
+    let resumed = lucas_lehmer::check(127, &cfg, None).unwrap();
     assert_eq!(
         full.verdict.token(),
         resumed.verdict.token(),
-        "продолжение с точки"
+        "resume from a checkpoint"
     );
     assert!(
         resumed
-            .notes
+            .stages
             .iter()
-            .any(|n| n.contains("продолжено с контрольной точки"))
-            || resumed
-                .stages
-                .iter()
-                .any(|s| s.result.contains("продолжено с контрольной точки")),
-        "отчёт должен сообщать о продолжении: {:?}",
+            .any(|s| s.result.contains("resumed from a checkpoint")),
+        "the report must mention the resume: {:?}",
         resumed.stages
     );
 
@@ -381,8 +379,8 @@ fn modulus_helpers_agree_with_definition() {
 
 #[test]
 fn square_sub_handles_nonpositive_start() {
-    // s ∈ {0, 1} даёт s² − 2 отрицательным; редукция обязана вернуть
-    // N − 2 и N − 1, а не отрицательное число.
+    // s in {0, 1} makes s^2 - 2 negative; the reduction must return
+    // N - 2 and N - 1 instead of a negative number.
     let n = num("2^127-1");
     let mut engine = GmpEngine::new(&n, RING);
     let zero = engine.init(&Integer::from(0)).unwrap();
@@ -395,7 +393,7 @@ fn square_sub_handles_nonpositive_start() {
     engine.square_sub(&mut b, 2);
     assert_eq!(b, Integer::from(&n - 1u32));
 
-    // Обычная редукция по-прежнему согласуется с делением.
+    // Plain reduction still agrees with division.
     let mut ring = ModRing::new(&n, RING);
     let mut expect = Integer::from(-2);
     ring.reduce(&mut expect);
@@ -404,7 +402,7 @@ fn square_sub_handles_nonpositive_start() {
 
 #[test]
 fn preliminary_trial_stage_works() {
-    // Пробное деление находит делитель у N = 2^11 − 1 = 2047 = 23·89.
+    // Trial division finds a divisor of N = 2^11 - 1 = 2047 = 23*89.
     let n = lucas_lehmer::modulus(11);
     assert!(!matches!(
         trial::prechecks(&n, 10_000),
