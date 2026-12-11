@@ -7,7 +7,7 @@ use serde::Serialize;
 pub enum LucasKind {
     /// U_{n+1} = 0 (mod n)
     Standard,
-    /// Strong test: U_d = 0 or V_{d·2^r} = 0
+    /// Strong test: U_d = 0 or V_(d*2^r) = 0
     Strong,
     /// Extra-strong test with Q = 1 (Baillie parameters)
     ExtraStrong,
@@ -16,9 +16,9 @@ pub enum LucasKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ParamMethod {
-    /// Selfridge's method A: D = 5, −7, 9, −11, …; P = 1, Q = (1 − D)/4
+    /// Selfridge's method A: D = 5, -7, 9, -11, ...; P = 1, Q = (1 - D)/4
     Selfridge,
-    /// Method A*: as Selfridge, but with Q = −1 it takes P = Q = 5
+    /// Method A*: as Selfridge, but with Q = -1 it takes P = Q = 5
     SelfridgeStar,
 }
 

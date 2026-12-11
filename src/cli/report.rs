@@ -1,6 +1,6 @@
-use crate::cli::CommonArgs;
+use super::args::CommonArgs;
+use crate::primality::Outcome;
 use anyhow::Result;
-use primelib::primality::Outcome;
 use rug::Integer;
 use serde::Serialize;
 use std::collections::BTreeMap;

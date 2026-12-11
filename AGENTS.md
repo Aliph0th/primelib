@@ -45,10 +45,11 @@ the project path must not contain spaces. Linux/macOS need `gcc`, `make`, `m4`, 
 ```sh
 cargo build --release     # first build compiles GMP; takes minutes
 cargo build               # debug build, much faster after GMP is cached
-cargo test                # ~10-20 s, 34 tests
+cargo test                # ~15-20 s, 42 tests
 cargo test --test special_forms
 cargo test --test engine_conformance
 cargo test --test progress_report
+cargo test --test cli_help
 ```
 
 Manual smoke checks:
@@ -67,11 +68,13 @@ Exit codes: `0` prime (or probable prime), `1` composite, `2` bad input or unava
 ## Module map
 
 ```
-src/main.rs            CLI dispatch, error → exit-code mapping, report assembly
-src/cli.rs             clap definitions; one arg struct per subcommand
-src/report.rs          text/JSON report (fields: test, form, engine, bits, number, params, …)
+src/main.rs            CLI dispatch, error → exit-code mapping (the command tree itself
+                       lives in `src/cli/`)
+src/cli/mod.rs         re-exports, plus `explain()` for `primelib <cmd> --explain <flag>`
+src/cli/args.rs        clap definitions; one arg struct per subcommand
+src/cli/report.rs      text/JSON report (fields: test, form, engine, bits, number, params, …)
 src/progress.rs        indicatif bars on a terminal, plain log lines when redirected
-src/lib.rs             library root: arith, engine, input, primality, progress
+src/lib.rs             library root: arith, cli, engine, input, primality, progress
 src/input/             number/expression parsing (`3*2^1000+1`, 0x…, 0b…, `-f -` = stdin)
 src/arith/ring.rs      ModRing: reduction modes + sliding-window pow
 src/arith/jacobi.rs    Jacobi symbol and gcd with a small number
@@ -94,6 +97,8 @@ tests/known_numbers.rs   existing MR/BPSW/Lucas regression suite
 tests/special_forms.rs   the three special tests, form detection, checkpoints
 tests/engine_conformance.rs  engine vs ModRing, kb reduction vs division
 tests/progress_report.rs     progress mode selection, counter bookkeeping
+tests/cli_help.rs            every flag has a short and a long description, value lists
+                             documented, aliases kept, help pages render
 ```
 
 ## The engine abstraction (important)
@@ -188,6 +193,16 @@ Edge cases already handled — do not regress them: `s² − 2` going negative f
   to stderr if it is set, never ignore it silently.
 - `--json` includes `form`, `engine` and `params` (`p`, found `a`, `P`, shortened `u₀`) in addition to
   the fields shared with `mr`/`bpsw`.
+- **Every flag has both `///` text (the one-line summary, also shown by `-h`) and an explicit
+  `long_help` constant** in `src/cli/args.rs`. Keep the summary under ~100 characters, plain ASCII,
+  no trailing period; put the default, the edge cases and the interaction with other flags into the
+  paragraph. Enum variants (`--reduction`, `--powm`, `--lucas`, `--params`, `--engine`) are listed as
+  possible values, so their `///` docs are user-facing too — keep those ASCII as well.
+  `tests/cli_help.rs` fails otherwise. Document what the code really does — re-read the
+  implementation before writing a description.
+- `--explain <flag>` (hidden, handled in `main` before clap parses) prints one flag's long text
+  and needs no number. The CLI lives in the library (`primelib::cli`) precisely so that
+  `tests/cli_help.rs` can call `explain()` and render every page.
 
 ## Testing workflow
 
@@ -200,6 +215,8 @@ independent oracle:
 - `tests/engine_conformance.rs` compares every reduction mode against `ModRing`, batched vs single
   steps, and `kb` against `x % N` including boundaries `0, N−1, N, (N−1)²`;
 - `tests/progress_report.rs` covers mode selection and counters; it never asserts on drawn output.
+- `tests/cli_help.rs` renders every `--help` page through `clap` and checks that each flag has a
+  short and a long description, that enum values are documented and that the aliases still work.
 
 Finish with `cargo fmt` and `cargo test`. A release build is only needed for performance numbers;
 it recompiles GMP the first time and takes several minutes.

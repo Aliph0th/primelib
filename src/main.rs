@@ -1,13 +1,14 @@
-mod cli;
-mod report;
-
+// CLI dispatch. The command tree and the report printer live in the library
+// crate (`primelib::cli`); this binary parses the arguments, runs the test and
+// maps the outcome to an exit code.
 use anyhow::{bail, Context as _, Result};
 use clap::Parser;
-use cli::{
+use primelib::cli::args::{
     BpswArgs, Cli, Command, CommonArgs, InputArgs, LlArgs, LlrArgs, MrArgs, ProthArgs, SpecialCmdArgs,
     SpecialFlags,
 };
-use primelib::engine::{CheckpointConfig, EngineKind, RunConfig};
+use primelib::cli::report;
+use primelib::engine::{CheckpointConfig, EngineError, EngineKind, RunConfig};
 use primelib::input::{parse_expression, read_number};
 use primelib::primality::llr::{self, LlrConfig};
 use primelib::primality::lucas::LucasKind;
@@ -21,7 +22,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Result of one run: verdict, header and parameters for the report.
-struct Report {
+struct RunReport {
     n: Integer,
     source: String,
     title: String,
@@ -32,6 +33,24 @@ struct Report {
 }
 
 fn main() -> ExitCode {
+    // `--explain <flag>` prints one flag's long description and stops. It is
+    // handled before clap parses, because the input group is required and
+    // `--explain` must work without a number, and because the flag to explain is
+    // usually written as `--flag` itself.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(flag) = explain_request(&args) {
+        let command = args.get(1).cloned().unwrap_or_default();
+        return match primelib::cli::explain(&command, &flag) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     match run(Cli::parse()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
@@ -40,6 +59,19 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Reads the flag to explain: `--explain=<flag>` or `--explain <flag>`, where
+/// the flag itself is accepted as `--flag`, `-f` or `flag`.
+fn explain_request(args: &[String]) -> Option<String> {
+    let at = args
+        .iter()
+        .position(|a| a == "--explain" || a.starts_with("--explain="))?;
+    let head = &args[at];
+    if let Some(value) = head.strip_prefix("--explain=") {
+        return Some(value.to_string());
+    }
+    args.get(at + 1).cloned()
 }
 
 fn run(cli: Cli) -> Result<bool> {
@@ -72,7 +104,7 @@ fn run(cli: Cli) -> Result<bool> {
 
 // ---- existing tests --------------------------------------------------------
 
-fn run_mr(a: &MrArgs) -> Result<(CommonArgs, Report)> {
+fn run_mr(a: &MrArgs) -> Result<(CommonArgs, RunReport)> {
     let (n, source) = read_input(&a.input)?;
     let seed = a.common.seed.unwrap_or_else(time_seed);
     let explicit_bases = a
@@ -94,7 +126,7 @@ fn run_mr(a: &MrArgs) -> Result<(CommonArgs, Report)> {
     let outcome = miller_rabin::check(&n, &cfg, bar.as_mut());
     Ok((
         common_copy(&a.common),
-        Report {
+        RunReport {
             n,
             source,
             title: "Miller-Rabin".to_string(),
@@ -106,7 +138,7 @@ fn run_mr(a: &MrArgs) -> Result<(CommonArgs, Report)> {
     ))
 }
 
-fn run_bpsw(a: &BpswArgs) -> Result<(CommonArgs, Report)> {
+fn run_bpsw(a: &BpswArgs) -> Result<(CommonArgs, RunReport)> {
     let (n, source) = read_input(&a.input)?;
     let seed = a.common.seed.unwrap_or_else(time_seed);
     let cfg = bpsw::BpswConfig {
@@ -124,7 +156,7 @@ fn run_bpsw(a: &BpswArgs) -> Result<(CommonArgs, Report)> {
     let outcome = bpsw::check(&n, &cfg, bar.as_mut());
     Ok((
         common_copy(&a.common),
-        Report {
+        RunReport {
             n,
             source,
             title: bpsw_title(a),
@@ -138,7 +170,7 @@ fn run_bpsw(a: &BpswArgs) -> Result<(CommonArgs, Report)> {
 
 // ---- special tests ---------------------------------------------------------
 
-fn run_ll(a: &LlArgs) -> Result<(CommonArgs, Report)> {
+fn run_ll(a: &LlArgs) -> Result<(CommonArgs, RunReport)> {
     let (p, n, source) = ll_exponent(a)?;
     let run = run_config(&a.special, &a.common)?;
     let cfg = LlConfig {
@@ -150,7 +182,7 @@ fn run_ll(a: &LlArgs) -> Result<(CommonArgs, Report)> {
         lucas_lehmer::check(p, &cfg, bar.as_mut()).map_err(|e| engine_error(a.special.engine, e))?;
     Ok((
         common_copy(&a.common),
-        Report {
+        RunReport {
             n,
             source,
             title: format!("Lucas-Lehmer test, p = {p}"),
@@ -162,7 +194,7 @@ fn run_ll(a: &LlArgs) -> Result<(CommonArgs, Report)> {
     ))
 }
 
-fn run_proth(a: &ProthArgs) -> Result<(CommonArgs, Report)> {
+fn run_proth(a: &ProthArgs) -> Result<(CommonArgs, RunReport)> {
     let (n, source) = read_input(&a.input)?;
     let form = find_form(&n, FormKind::Proth)?;
     let run = run_config(&a.special, &a.common)?;
@@ -179,7 +211,7 @@ fn run_proth(a: &ProthArgs) -> Result<(CommonArgs, Report)> {
     }
     Ok((
         common_copy(&a.common),
-        Report {
+        RunReport {
             n,
             source,
             title: proth_title(&form),
@@ -191,13 +223,13 @@ fn run_proth(a: &ProthArgs) -> Result<(CommonArgs, Report)> {
     ))
 }
 
-fn run_llr(a: &LlrArgs) -> Result<(CommonArgs, Report)> {
+fn run_llr(a: &LlrArgs) -> Result<(CommonArgs, RunReport)> {
     let (n, source) = read_input(&a.input)?;
     let form = find_form(&n, FormKind::Riesel)?;
     llr_report(n, source, form, &a.special, &a.common)
 }
 
-fn run_special(a: &SpecialCmdArgs) -> Result<(CommonArgs, Report)> {
+fn run_special(a: &SpecialCmdArgs) -> Result<(CommonArgs, RunReport)> {
     let (n, source) = read_input(&a.input)?;
     let forms = special::detect_form(&n);
     // Mersenne is a special case of LLR with a faster, simpler test.
@@ -213,7 +245,7 @@ fn run_special(a: &SpecialCmdArgs) -> Result<(CommonArgs, Report)> {
             lucas_lehmer::check(p, &cfg, bar.as_mut()).map_err(|e| engine_error(a.special.engine, e))?;
         return Ok((
             common_copy(&a.common),
-            Report {
+            RunReport {
                 n,
                 source,
                 title: format!("Lucas-Lehmer test, p = {p}"),
@@ -239,7 +271,7 @@ fn run_special(a: &SpecialCmdArgs) -> Result<(CommonArgs, Report)> {
         }
         return Ok((
             common_copy(&a.common),
-            Report {
+            RunReport {
                 n,
                 source,
                 title: proth_title(proth_form),
@@ -266,7 +298,7 @@ fn llr_report(
     form: special::SpecialForm,
     flags: &SpecialFlags,
     common: &CommonArgs,
-) -> Result<(CommonArgs, Report)> {
+) -> Result<(CommonArgs, RunReport)> {
     // k = 1 is Mersenne: use the dedicated, faster test.
     if form.k == 1 {
         let p = form.exponent as u64;
@@ -280,7 +312,7 @@ fn llr_report(
             lucas_lehmer::check(p, &cfg, bar.as_mut()).map_err(|e| engine_error(flags.engine, e))?;
         return Ok((
             common_copy(common),
-            Report {
+            RunReport {
                 n,
                 source,
                 title: format!("Lucas-Lehmer test, p = {p}"),
@@ -307,7 +339,7 @@ fn llr_report(
     }
     Ok((
         common_copy(common),
-        Report {
+        RunReport {
             n,
             source,
             title: format!("LLR test, {}*2^{} - 1", form.k, form.exponent),
@@ -331,7 +363,7 @@ fn bar_for_special(flags: &SpecialFlags, common: &CommonArgs) -> Option<Progress
     bar_for(common, true)
 }
 
-fn engine_error(kind: EngineKind, e: primelib::engine::EngineError) -> anyhow::Error {
+fn engine_error(kind: EngineKind, e: EngineError) -> anyhow::Error {
     anyhow::anyhow!("engine {}: {e}", kind.name())
 }
 

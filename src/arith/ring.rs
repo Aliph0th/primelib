@@ -13,13 +13,13 @@ const KB_MAX_PASSES: u32 = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReductionMode {
-    /// 2^k ± 1 by shifts, k·2^n ± 1 by the kb reduction, everything else by division
+    /// 2^k +- 1 by shifts, k*2^n +- 1 by kb reduction, everything else by division
     Auto,
     /// Barrett reduction: two multiplications by a precomputed floor(4^k / n)
     Barrett,
     /// Always take the remainder by division (mpz_tdiv_r)
     Division,
-    /// For n = k·2^m ± 1: divide hi by k and use shifts (see `Reduction::Kb`)
+    /// For n = k*2^m +- 1: divide the high half by k and use shifts
     Kb,
 }
 
