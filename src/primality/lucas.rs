@@ -83,10 +83,24 @@ fn finish(n: &Integer, params: LucasParams) -> ParamSearch {
 }
 
 use crate::arith::ModRing;
+use crate::progress::Work;
+
+/// Chain bits accumulated before the shared counter is touched.
+const WORK_FLUSH: u64 = 64;
 
 /// Lucas chain: returns (V_k, V_{k+1}, Q^k) mod n, k ≥ 1.
 /// Doubling: V_2k = V_k² − 2Q^k, V_{2k+1} = V_k·V_{k+1} − P·Q^k.
 pub fn lucas_v(ring: &mut ModRing, lp: LucasParams, k: &Integer) -> (Integer, Integer, Integer) {
+    lucas_v_with(ring, lp, k, &Work::none())
+}
+
+/// [`lucas_v`] advancing `work` by one unit per bit of k.
+pub fn lucas_v_with(
+    ring: &mut ModRing,
+    lp: LucasParams,
+    k: &Integer,
+    work: &Work,
+) -> (Integer, Integer, Integer) {
     let n = ring.modulus().clone();
     let (p, q) = (lp.p, lp.q);
     let unit_q = q == 1;
@@ -96,7 +110,13 @@ pub fn lucas_v(ring: &mut ModRing, lp: LucasParams, k: &Integer) -> (Integer, In
     let mut qk = residue(q, &n);
     let mut t = Integer::new();
 
+    let mut pending = 0u64;
     for i in (0..k.significant_bits() - 1).rev() {
+        pending += 1;
+        if pending == WORK_FLUSH {
+            work.inc(pending);
+            pending = 0;
+        }
         if k.get_bit(i) {
             vk *= &vk1;
             t.assign(&qk * p);
@@ -129,6 +149,7 @@ pub fn lucas_v(ring: &mut ModRing, lp: LucasParams, k: &Integer) -> (Integer, In
             }
         }
     }
+    work.inc(pending);
     (vk, vk1, qk)
 }
 
@@ -143,12 +164,28 @@ pub enum LucasResult {
 /// Lucas test of the given kind; `strengthen` adds the checks
 /// V_{n+1} = 2Q and Q^{(n+1)/2} = Q·(Q/n) (mod n).
 pub fn test(ring: &mut ModRing, lp: LucasParams, kind: LucasKind, strengthen: bool) -> LucasResult {
+    test_with(ring, lp, kind, strengthen, &Work::none())
+}
+
+/// Work units of [`test_with`]: about one per bit of n + 1.
+pub fn cost(n: &Integer) -> u64 {
+    n.significant_bits() as u64 + 1
+}
+
+/// [`test`] advancing `work` along the Lucas chain and the doublings.
+pub fn test_with(
+    ring: &mut ModRing,
+    lp: LucasParams,
+    kind: LucasKind,
+    strengthen: bool,
+    work: &Work,
+) -> LucasResult {
     let n = ring.modulus().clone();
     let n_plus_1 = Integer::from(&n + 1u32);
 
     let (passed, v_n1, q_half) = match kind {
         LucasKind::Standard => {
-            let (v, v_next, _) = lucas_v(ring, lp, &n_plus_1);
+            let (v, v_next, _) = lucas_v_with(ring, lp, &n_plus_1, work);
             let passed = u_is_zero(ring, lp, &v, &v_next);
             let q_half = (strengthen && lp.q != 1)
                 .then(|| ring.pow(&residue(lp.q, &n), &Integer::from(&n_plus_1 >> 1)));
@@ -157,7 +194,7 @@ pub fn test(ring: &mut ModRing, lp: LucasParams, kind: LucasKind, strengthen: bo
         LucasKind::Strong | LucasKind::ExtraStrong => {
             let s = n_plus_1.find_one(0).expect("n + 1 > 0");
             let d = Integer::from(&n_plus_1 >> s);
-            let (mut v, v_next, mut qk) = lucas_v(ring, lp, &d);
+            let (mut v, v_next, mut qk) = lucas_v_with(ring, lp, &d, work);
             let u_zero = u_is_zero(ring, lp, &v, &v_next);
 
             let zero_checks = if kind == LucasKind::Strong { s } else { s - 1 };
@@ -183,6 +220,7 @@ pub fn test(ring: &mut ModRing, lp: LucasParams, kind: LucasKind, strengthen: bo
                 if lp.q != 1 {
                     ring.sqr(&mut qk);
                 }
+                work.inc(1);
                 if r < zero_checks && v == 0 {
                     passed = true;
                     if !strengthen {

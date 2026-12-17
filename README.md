@@ -337,16 +337,36 @@ The remaining common flags (`--trial-limit`, `--reduction`, `--json`, `-q`, `--s
 
 ### Progress
 
-Every test reports progress. On a terminal this is a live bar on stderr:
+Every test reports progress on stderr. On a terminal the display has two levels:
+
+- the stage line: which step of the test is running, as `stage i/N`, with a spinner and the elapsed time;
+- the work bars under it: how far the current step has got.
 
 ```
-Lucas-Lehmer, p = 44497 [==============>              ] 15000/44495  33% 01:04 ETA 02:08
-BPSW [=====>                       ] 2/5 00:00 ETA 00:00 Miller-Rabin, base 2
+⠙ Miller-Rabin | stage 2/2: strong test [00:00:41]
+  squarings [=========>                  ] 2214912/6643340  33% ETA 00:01:22 bases 6/20
 ```
 
-`ll` and `llr` use an iteration bar (for example `LLR, k = 3, n = 55000 [====>   ] 12000/54998`), `proth` counts its three stages and then its squarings, and `mr`/`bpsw` show one segment per stage. Bars appear only for runs of at least 1000 steps, and are suppressed by `--no-progress`, `-q` and `--json`.
+```
+⠹ Proth, 30903*2^332190 + 1 | stage 3/3: Proth criterion - base a = 5 [00:00:12]
+⠹ Proth, k = 30903, n = 332190 [====>               ] 6015/332204  1% 00:00:12 ETA 00:10:51
+```
 
-When stderr is redirected (a log file, a pipe), live redrawing is impossible, so long runs print a plain progress line at most once a second plus a final summary:
+What each test shows:
+
+| Test            | Stages                                                                                     | Work inside a stage                                                                         |
+|-----------------|--------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
+| `mr`            | prechecks (trial division), strong test                                                   | prechecks: primes tested; strong test: squarings over all bases and `bases done/total` |
+| `bpsw`          | prechecks, Miller-Rabin base 2, perfect square, Lucas parameters, Lucas test, extra rounds (if any) | squarings of the base-2 test, steps of the Lucas chain, squarings of the extra rounds       |
+| `proth`         | trial division, perfect square, Proth criterion (with the current base a)                  | iteration bar of the main loop                                                              |
+| `llr`           | trial division, perfect square, start value, main loop                                     | iteration bar of the main loop                                                              |
+| `ll`            | trial division, primality of p, Mersenne divisors, main loop                               | divisors q = 2jp + 1 checked, then the iteration bar of the main loop                       |
+
+A squaring is the basic step of all these tests: one multiplication of a number of the size of N by itself modulo N. The Miller-Rabin round for one base takes about log2(N) of them, so the squarings bar moves smoothly even when one base takes minutes.
+
+All lines share one display, so they never duplicate or overwrite each other, and they redraw several times a second even between updates. When a run takes less than a second, everything is erased at the end; otherwise the stage line is left with the final result. Progress is suppressed by `--no-progress`, `-q` and `--json`.
+
+When stderr is redirected (a log file, a pipe), live redrawing is impossible, so long runs print plain lines instead: stage changes, the work counters at most once a second, and a final summary:
 
 ```
 LLR, k = 5, n = 30000: 29000/29998 (96.7%), elapsed 1s, ETA 0s

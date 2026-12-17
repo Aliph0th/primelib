@@ -1,9 +1,15 @@
 use super::{Step, Verdict};
 use crate::arith::small_primes;
+use crate::progress::{self, Progress};
 use rug::Integer;
 
 /// Screen: n < 2, small primes, parity, and trial division up to `limit`.
 pub fn prechecks(n: &Integer, limit: u32) -> Step {
+    prechecks_with(n, limit, None)
+}
+
+/// [`prechecks`] with a work bar counting the primes already tried.
+pub fn prechecks_with(n: &Integer, limit: u32, progress: Option<&Progress>) -> Step {
     if *n < 2 {
         return Step::Stop(Verdict::NotPrime("numbers below 2 are not prime".into()));
     }
@@ -18,6 +24,8 @@ pub fn prechecks(n: &Integer, limit: u32) -> Step {
     }
 
     let primes = small_primes(limit);
+    let work = progress::work(progress, "trial division", primes.len().saturating_sub(1) as u64);
+    work.set_message(format!("primes up to {limit}"));
     let mut group: Vec<u32> = Vec::new();
     let mut product: u64 = 1;
     for &p in primes.iter().skip(1) {
@@ -25,6 +33,7 @@ pub fn prechecks(n: &Integer, limit: u32) -> Step {
             if let Some(v) = check_group(n, &group, product as u32) {
                 return Step::Stop(v);
             }
+            work.inc(group.len() as u64);
             group.clear();
             product = 1;
         }

@@ -168,13 +168,21 @@ impl ModRing {
     }
 
     pub fn pow(&mut self, base: &Integer, exp: &Integer) -> Integer {
+        self.pow_with(base, exp, &mut |_| {})
+    }
+
+    /// [`ModRing::pow`] reporting progress: `tick(k)` after every k processed
+    /// exponent bits (one call at the end for `--powm gmp`).
+    pub fn pow_with(&mut self, base: &Integer, exp: &Integer, tick: &mut dyn FnMut(u64)) -> Integer {
         match self.pow_method {
             PowMethod::Gmp => {
                 let mut b = base.clone();
                 self.reduce(&mut b);
-                Integer::from(b.pow_mod_ref(exp, &self.n).expect("exp >= 0"))
+                let r = Integer::from(b.pow_mod_ref(exp, &self.n).expect("exp >= 0"));
+                tick(exp.significant_bits() as u64);
+                r
             }
-            PowMethod::Window => self.pow_window(base, exp),
+            PowMethod::Window => self.pow_window(base, exp, tick),
         }
     }
 
@@ -271,7 +279,7 @@ impl ModRing {
     }
 
     /// Left-to-right sliding-window exponentiation.
-    fn pow_window(&mut self, base: &Integer, exp: &Integer) -> Integer {
+    fn pow_window(&mut self, base: &Integer, exp: &Integer, tick: &mut dyn FnMut(u64)) -> Integer {
         let bits = exp.significant_bits();
         if bits == 0 {
             return Integer::from(1);
@@ -297,6 +305,7 @@ impl ModRing {
                 if let Some(a) = acc.as_mut() {
                     self.sqr(a);
                 }
+                tick(1);
                 i -= 1;
                 continue;
             }
@@ -317,6 +326,7 @@ impl ModRing {
                 }
                 None => acc = Some(table[digit >> 1].clone()),
             }
+            tick((i - j + 1) as u64);
             i = j - 1;
         }
         acc.unwrap_or_else(|| Integer::from(1))

@@ -2,7 +2,7 @@ use super::lucas::{self, LucasKind, LucasResult, ParamMethod, ParamSearch};
 use super::miller_rabin::MillerRabin;
 use super::{bases, trial, Outcome, Pipeline, Step, Verdict};
 use crate::arith::{ModRing, RingConfig};
-use crate::progress::Progress;
+use crate::progress::{self, Progress};
 use rug::Integer;
 
 #[derive(Clone, Debug)]
@@ -38,14 +38,10 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
         p.stage(format!("Miller-Rabin, {} random bases", cfg.extra_rounds));
     }
 
-    let mut bar: Option<&mut Progress> = progress;
-    if let Some(bar) = bar.as_mut() {
-        bar.stages("BPSW", 5 + u64::from(cfg.extra_rounds > 0));
-        bar.set_message("prechecks");
-    }
+    let progress = progress.as_deref();
+    p.show_progress(progress, "BPSW");
 
-    if let Some(v) = p.run_next(|| trial::prechecks(n, cfg.trial_limit)) {
-        finish_bar(bar.as_deref_mut(), &p);
+    if let Some(v) = p.run_next(|| trial::prechecks_with(n, cfg.trial_limit, progress)) {
         return p.finish(v);
     }
 
@@ -55,7 +51,8 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
 
     let base = &cfg.mr_base;
     if let Some(v) = p.run_next(|| {
-        if mr.passes(base) {
+        let work = progress::work(progress, "squarings", mr.cost());
+        if mr.passes_with(base, &work) {
             Step::Pass
         } else {
             Step::Stop(Verdict::NotPrime(format!(
@@ -63,7 +60,6 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
             )))
         }
     }) {
-        finish_bar(bar.as_deref_mut(), &p);
         return p.finish(v);
     }
 
@@ -74,7 +70,6 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
             Step::Pass
         }
     }) {
-        finish_bar(bar.as_deref_mut(), &p);
         return p.finish(v);
     }
 
@@ -93,7 +88,6 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
             ParamSearch::Square => Step::Stop(Verdict::NotPrime("n is a perfect square".into())),
         }
     }) {
-        finish_bar(bar.as_deref_mut(), &p);
         return p.finish(v);
     }
     let params = chosen.expect("parameter search either found parameters or stopped");
@@ -102,29 +96,29 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
         params.p, params.q, params.d
     ));
 
-    if let Some(v) = p.run_next(
-        || match lucas::test(&mut ring, params, cfg.lucas, cfg.strengthen) {
+    if let Some(v) = p.run_next(|| {
+        let work = progress::work(progress, "Lucas chain", lucas::cost(n));
+        match lucas::test_with(&mut ring, params, cfg.lucas, cfg.strengthen, &work) {
             LucasResult::Pass => Step::Pass,
             LucasResult::Fail => Step::Stop(Verdict::NotPrime("Lucas test failed".into())),
             LucasResult::StrengthenFail(why) => {
                 Step::Stop(Verdict::NotPrime(format!("not satisfied: {why}")))
             }
-        },
-    ) {
-        finish_bar(bar.as_deref_mut(), &p);
+        }
+    }) {
         return p.finish(v);
     }
 
     if cfg.extra_rounds > 0 {
         let extra = bases::random(n, cfg.extra_rounds, cfg.seed);
         p.note(format!("random base seed: {}", cfg.seed));
-        if let Some(v) = p.run_next(|| match mr.find_witness(&extra, cfg.threads) {
+        let work = progress::work(progress, "squarings", extra.len() as u64 * mr.cost());
+        if let Some(v) = p.run_next(|| match mr.find_witness_with(&extra, cfg.threads, &work) {
             Some(w) => Step::Stop(Verdict::NotPrime(format!(
                 "base {w} is a witness of compositeness"
             ))),
             None => Step::Pass,
         }) {
-            finish_bar(bar.as_deref_mut(), &p);
             return p.finish(v);
         }
     }
@@ -134,14 +128,7 @@ pub fn check(n: &Integer, cfg: &BpswConfig, progress: Option<&mut Progress>) -> 
     } else {
         Verdict::ProbablePrime("BPSW passed; no counterexamples are known".into())
     };
-    finish_bar(bar.as_deref_mut(), &p);
     p.finish(verdict)
-}
-
-fn finish_bar(bar: Option<&mut Progress>, p: &Pipeline) {
-    if let (Some(bar), Some(last)) = (bar, p.stages().last()) {
-        bar.finish_with(format!("{} - {}", last.name, last.result));
-    }
 }
 
 pub fn kind_name(kind: LucasKind) -> &'static str {

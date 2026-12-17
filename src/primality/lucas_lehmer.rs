@@ -9,7 +9,7 @@
 use super::{trial, Outcome, Pipeline, Stage, Step, Verdict};
 use crate::engine::RunConfig;
 use crate::engine::{constant_loop, resume_from, EngineResult, GmpEngine};
-use crate::progress::Progress;
+use crate::progress::{self, Progress};
 use rug::Integer;
 
 /// Default bound on j in the Mersenne divisor sieve.
@@ -45,14 +45,12 @@ pub fn check(p: u64, cfg: &LlConfig, progress: Option<&mut Progress>) -> EngineR
     pipe.stage("trial division");
     pipe.stage(format!("primality of p = {p}"));
     pipe.stage("Mersenne trial divisors");
+    pipe.stage("Lucas-Lehmer main loop");
 
-    let mut bar: Option<&mut Progress> = progress;
-    if let Some(bar) = bar.as_mut() {
-        // Prechecks and the sieve are cheap; the loop gets its own bar.
-        bar.stages(format!("Lucas-Lehmer, p = {p}: prechecks"), 3);
-    }
+    let progress = progress.as_deref();
+    pipe.show_progress(progress, format!("Lucas-Lehmer, p = {p}"));
 
-    if let Some(v) = pipe.run_next(|| trial::prechecks(&n, cfg.run.trial_limit)) {
+    if let Some(v) = pipe.run_next(|| trial::prechecks_with(&n, cfg.run.trial_limit, progress)) {
         return Ok(pipe.finish(v));
     }
 
@@ -67,31 +65,16 @@ pub fn check(p: u64, cfg: &LlConfig, progress: Option<&mut Progress>) -> EngineR
             b = p / a
         )))
     }) {
-        if let Some(b) = bar.as_deref_mut() {
-            if let Some(last) = pipe.stages().last() {
-                b.finish_with(format!("{} - {}", last.name, last.result));
-            }
-        }
         return Ok(pipe.finish(v));
     }
     if p == 2 {
-        if let Some(b) = bar.as_deref_mut() {
-            b.finish_with("M_2 = 3 - prime");
-        }
         return Ok(pipe.finish(Verdict::Prime("M_2 = 3: special case without a loop".into())));
     }
 
-    if let Some(v) = pipe.run_next(|| mersenne_factor_stage(&n, p, cfg.factor_limit, bar.as_deref_mut())) {
-        if let Some(b) = bar.as_deref_mut() {
-            if let Some(last) = pipe.stages().last() {
-                b.finish_with(format!("{} - {}", last.name, last.result));
-            }
-        }
+    if let Some(v) = pipe.run_next(|| mersenne_factor_stage(&n, p, cfg.factor_limit, progress)) {
         return Ok(pipe.finish(v));
     }
-    if let Some(b) = bar.as_deref_mut() {
-        b.clear();
-    }
+    pipe.enter_next();
 
     let iterations = p - 2;
     let start = std::time::Instant::now();
@@ -174,16 +157,18 @@ pub fn lucas_lehmer_value(
 ///
 /// Divisibility is checked as 2^p = 1 (mod q) on u128 with fast
 /// exponentiation: cheaper than dividing the whole long N.
-pub fn mersenne_factor_stage(n: &Integer, p: u64, factor_limit: u64, bar: Option<&mut Progress>) -> Step {
+pub fn mersenne_factor_stage(n: &Integer, p: u64, factor_limit: u64, progress: Option<&Progress>) -> Step {
     // q = N is not a proper divisor but the number itself (for example p = 3, q = 7).
     let n_u64 = n.to_u64();
-    let mut bar = bar;
-    let report_every = (factor_limit / 50).max(1);
+    let work = progress::work(
+        progress,
+        format!("divisors q = 2jp + 1, j <= {factor_limit}"),
+        factor_limit,
+    );
+    let report_every = (factor_limit / 200).max(1);
     for j in 1..=factor_limit {
-        if let Some(b) = bar.as_deref_mut() {
-            if j % report_every == 0 {
-                b.inc(1);
-            }
+        if j % report_every == 0 {
+            work.inc(report_every);
         }
         let Some(q) = 2u64.checked_mul(j).and_then(|v| v.checked_mul(p)).map(|v| v + 1) else {
             break;
@@ -194,7 +179,7 @@ pub fn mersenne_factor_stage(n: &Integer, p: u64, factor_limit: u64, bar: Option
         if n_u64 == Some(q) {
             continue;
         }
-        if pow_mod(2, p, q) == 1 && n.mod_u(q as u32) == 0 {
+        if pow_mod(2, p, q) == 1 && n.is_divisible(&Integer::from(q)) {
             return Step::Stop(Verdict::NotPrime(format!(
                 "divisor q = 2*{j}*{p} + 1 = {q}: 2^{p} = 1 (mod q), so q divides 2^{p} - 1"
             )));

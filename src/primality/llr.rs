@@ -66,13 +66,12 @@ pub fn check(
     pipe.stage("trial division");
     pipe.stage("perfect square check");
     pipe.stage("start value u0 = V_k(P, 1)");
+    pipe.stage("LLR main loop");
 
-    let mut bar: Option<&mut Progress> = progress;
-    if let Some(bar) = bar.as_mut() {
-        bar.stages(format!("LLR, {k}*2^{exp} - 1: prechecks"), 3);
-    }
+    let progress = progress.as_deref();
+    pipe.show_progress(progress, format!("LLR, {k}*2^{exp} - 1"));
 
-    if let Some(v) = pipe.run_next(|| trial::prechecks(&n, cfg.run.trial_limit)) {
+    if let Some(v) = pipe.run_next(|| trial::prechecks_with(&n, cfg.run.trial_limit, progress)) {
         return Ok((pipe.finish(v), None));
     }
     if !form.provable {
@@ -129,9 +128,7 @@ pub fn check(
     if let Some(w) = &resume.warning {
         eprintln!("warning: {w}");
     }
-    if let Some(b) = bar.as_deref_mut() {
-        b.clear();
-    }
+    pipe.enter_next();
     let started = std::time::Instant::now();
     let mut engine = GmpEngine::new(&n, cfg.run.ring());
     let mut u = engine.init(&u0)?;

@@ -141,8 +141,17 @@ pub trait ModEngine {
   `Mode::auto()` picks from terminal environment hints; `CI`/`NO_COLOR` force `Log`.
 - Only runs of at least `MIN_LEN` (1000) steps report anything; short tests stay quiet.
 - Progress is off in `--json`, `-q/--quiet` and `--no-progress`.
-- `ll`/`llr`/`proth` get their iteration bar from `Driver`; `mr`/`bpsw` get a segment bar per
-  pipeline stage, created before the test runs.
+- All terminal bars live in one global `MultiProgress` with a steady tick, so lines never
+  duplicate or freeze between updates.
+- Stages: `Pipeline::show_progress` (after the plan is declared) draws a `StageLine`
+  ("stage i/N: name"); `run_next` advances it, `enter_next` + `push` cover stages run by hand,
+  `detail` adds the current base and so on. Fast runs (< 1 s) are erased at the end.
+- Work inside a stage: `progress::work(progress, label, len)` returns a `Work` handle (cheap
+  clone, thread safe, no-op when progress is off). Trial division, Miller-Rabin squarings
+  (`ModRing::pow_with`, `MillerRabin::passes_with`/`find_witness_with`), the Lucas chain
+  (`lucas::test_with`) and the Mersenne divisor search advance it. The plain functions
+  (`passes`, `find_witness`, `lucas::test`, `prechecks`) stay as wrappers without progress.
+- `ll`/`llr`/`proth` main loops get their iteration bar from `Driver`, drawn under the stage line.
 - Never print progress to stdout: the report owns stdout.
 
 ## Algorithms and invariants

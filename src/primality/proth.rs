@@ -59,12 +59,10 @@ pub fn check(
         exp.saturating_sub(1)
     ));
 
-    let mut bar: Option<&mut Progress> = progress;
-    if let Some(bar) = bar.as_mut() {
-        bar.stages(format!("Proth, {k}*2^{exp} + 1"), 3);
-    }
+    let progress = progress.as_deref();
+    pipe.show_progress(progress, format!("Proth, {k}*2^{exp} + 1"));
 
-    if let Some(v) = pipe.run_next(|| trial::prechecks(&n, cfg.run.trial_limit)) {
+    if let Some(v) = pipe.run_next(|| trial::prechecks_with(&n, cfg.run.trial_limit, progress)) {
         return Ok((pipe.finish(v), None));
     }
     if !form.provable {
@@ -89,6 +87,7 @@ pub fn check(
     let mut tried = 0usize;
     let mut a = 3u64;
     let mut final_value = None;
+    pipe.enter_next();
 
     // Bases are tried in turn: if r ≡ 1 the criterion is uninformative, so
     // the next a is taken (up to --max-bases).
@@ -112,9 +111,7 @@ pub fn check(
                 ))
             }
             -1 => {
-                if let Some(b) = bar.as_deref_mut() {
-                    b.set_message(format!("computing base a = {a}"));
-                }
+                pipe.detail(&format!("base a = {a}"));
                 let (value, resumed) = compute(&n, &k, exp, a, &cfg.run)?;
                 used.push(a);
                 if value != 1 {
